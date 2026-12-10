@@ -38,6 +38,14 @@ data class ChannelProfile(
     val subscriberCountText: String?
 )
 
+/** One paged fetch of a channel's Videos tab for Custom Explore and continuation accumulation. */
+data class ChannelExplorePage(
+    val videos: List<VideoItem>,
+    val nextToken: String? = null,
+    val popularToken: String? = null,
+    val oldestToken: String? = null
+)
+
 /**
  * The channel page, and the account's list of channels. Verified against live
  * responses, signed out, August 2026.
@@ -316,6 +324,46 @@ internal class ChannelPages(
             ChannelMixPool(channelId = channel.channelId, recent = recent, catalogue = catalogue)
         }
 
+    suspend fun getChannelExploreVideosPage(
+        channelId: String,
+        channelName: String? = null,
+        channelAvatarUrl: String? = null,
+        continuationToken: String? = null
+    ): ChannelExplorePage = withContext(Dispatchers.IO) {
+        if (YouTubeRateLimit.isHeld()) {
+            return@withContext ChannelExplorePage(emptyList())
+        }
+        val tab = if (continuationToken.isNullOrBlank()) {
+            getChannelTab(channelId, CHANNEL_VIDEOS_TAB_PARAMS)
+        } else {
+            getChannelContinuation(continuationToken)
+        }
+        val videos = tab.videos.mapNotNull { parsed ->
+            if (parsed.videoId.isBlank()) return@mapNotNull null
+            if (!(parsed.duration > 0L || !parsed.uploadedDate.isNullOrBlank() || parsed.isLive)) {
+                return@mapNotNull null
+            }
+            val misread = isMisreadStatsLine(parsed.channelName)
+            val resolvedName = when {
+                !channelName.isNullOrBlank() -> channelName
+                misread -> ""
+                else -> parsed.channelName
+            }
+            parsed.copy(
+                channelName = resolvedName.ifBlank { channelId },
+                channelId = parsed.channelId?.takeIf { it.isNotBlank() } ?: channelId,
+                channelIconUrl = parsed.channelIconUrl ?: channelAvatarUrl,
+                viewCount = if (parsed.viewCount.isBlank() && misread) parsed.channelName else parsed.viewCount
+            )
+        }.distinctBy { it.videoId }
+        ChannelExplorePage(
+            videos = videos,
+            nextToken = tab.continuation?.takeUnless { it == continuationToken },
+            popularToken = if (continuationToken.isNullOrBlank()) ChannelSortChips.popularToken(tab.sortOptions) else null,
+            oldestToken = if (continuationToken.isNullOrBlank()) ChannelSortChips.oldestToken(tab.sortOptions) else null
+        )
+    }
+
     /**
      * A card for a finished upload: not live, and either carrying a duration or
      * an upload date. An upcoming premiere has neither, and the date half keeps
@@ -324,16 +372,22 @@ internal class ChannelPages(
     private fun isFinishedUpload(video: VideoItem): Boolean =
         !video.isLive && (video.duration > 0 || !video.uploadedDate.isNullOrBlank())
 
+    private fun isMisreadStatsLine(text: String): Boolean =
+        text.contains("view", ignoreCase = true) ||
+            text.contains("watching", ignoreCase = true) ||
+            text.contains("görüntülenme", ignoreCase = true) ||
+            text.contains("izlenme", ignoreCase = true) ||
+            text.contains("izliyor", ignoreCase = true)
+
     /**
      * A channel-page card with the followed channel's identity put back.
      * Channel-page lockups omit the channel row, and the generic parser then
      * reads the first metadata row - "N views • date" - as the channel name.
      */
     private fun withSubscribedChannelIdentity(parsed: VideoItem, channel: SubscribedChannel): VideoItem {
-        val viewCount = if (parsed.viewCount.isBlank() &&
-            (parsed.channelName.contains("view", ignoreCase = true) ||
-                parsed.channelName.contains("watching", ignoreCase = true))
-        ) parsed.channelName else parsed.viewCount
+        val viewCount = if (parsed.viewCount.isBlank() && isMisreadStatsLine(parsed.channelName)) {
+            parsed.channelName
+        } else parsed.viewCount
         return parsed.copy(
             channelName = channel.name,
             channelId = channel.channelId,
@@ -477,9 +531,9 @@ internal class ChannelPages(
         }
     }
 
-    private companion object {
+    companion object {
         // browse params selecting a channel's Videos tab (protobuf: "videos")
-        private const val CHANNEL_VIDEOS_TAB_PARAMS = "EgZ2aWRlb3PyBgQKAjoA"
+        internal const val CHANNEL_VIDEOS_TAB_PARAMS = "EgZ2aWRlb3PyBgQKAjoA"
 
         // browse params selecting a channel's Posts tab (protobuf: "posts").
         // The second and last hardcoded tab: the feeds sample posts from

@@ -42,10 +42,33 @@ internal class VisitorIdentity(
     private val pageHttp: OkHttpClient,
     private val webClientVersion: String,
     private val browserUserAgent: String,
-    private val region: () -> String,
+    private val region: () -> String? = { null },
+    private val onDetectedRegion: ((String) -> Unit)? = null,
 ) {
+    private val appContext = context.applicationContext
     private val prefs by lazy {
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }
+
+    /**
+     * Invalidate persisted/cached visitorData if VPN state changed since the token
+     * was minted (e.g. user toggled VPN before launching or killing the app).
+     */
+    private fun dropIfVpnTransitioned() {
+        val nowVpn = com.sentup.android.data.isVpnActive(appContext)
+        val storedVpn = if (prefs.contains(KEY_VPN_STATE)) prefs.getBoolean(KEY_VPN_STATE, nowVpn) else nowVpn
+        if (storedVpn != nowVpn) {
+            cached = null
+            cachedAt = 0L
+            vetted = null
+            prefs.edit()
+                .remove(KEY_TOKEN)
+                .remove(KEY_TOKEN_AT)
+                .remove(KEY_VETTED)
+                .putBoolean(KEY_VPN_STATE, nowVpn)
+                .apply()
+            KLog.i(STREAM_TAG, "VPN state changed (nowVpn=$nowVpn); cleared stale visitorData")
+        }
     }
 
     /**
@@ -71,8 +94,10 @@ internal class VisitorIdentity(
      * because the call would only be refused.
      */
     suspend fun current(): String {
+        dropIfVpnTransitioned()
         freshCached(System.currentTimeMillis())?.let { return it }
         return mutex.withLock {
+            dropIfVpnTransitioned()
             val now = System.currentTimeMillis()
             freshCached(now)?.let { return@withLock it }
             // A token persisted by an earlier process stays valid for the
@@ -87,10 +112,8 @@ internal class VisitorIdentity(
                     return@withLock it
                 }
             }
-            val fresh = mint()
+            val fresh = mintSerialized()
             if (!fresh.isNullOrEmpty()) {
-                adopt(fresh, now)
-                KLog.i(STREAM_TAG, "visitorData refreshed (len=${fresh.length})")
                 fresh
             } else {
                 // Reuse a previously good value: this session's, else the
@@ -110,7 +133,10 @@ internal class VisitorIdentity(
      * is still a far better identity for a browse call than none, and
      * `/player`'s own path replaces it on the bot-check signal regardless.
      */
-    fun cachedOrNull(): String? = cached ?: persisted()
+    fun cachedOrNull(): String? {
+        dropIfVpnTransitioned()
+        return cached ?: persisted()
+    }
 
     /**
      * Returns an existing token, or synchronously mints one when running on a background
@@ -121,7 +147,7 @@ internal class VisitorIdentity(
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             return null
         }
-        return synchronized(syncMintLock) {
+        return synchronized(mintLock) {
             cachedOrNull()?.let { return@synchronized it }
             val fresh = mintFromApi() ?: mintFromBootstrapPage()
             if (!fresh.isNullOrEmpty()) {
@@ -131,6 +157,18 @@ internal class VisitorIdentity(
             } else {
                 cachedOrNull()
             }
+        }
+    }
+
+    private suspend fun mintSerialized(): String? = withContext(Dispatchers.IO) {
+        synchronized(mintLock) {
+            freshCached(System.currentTimeMillis())?.let { return@synchronized it }
+            val fresh = mintFromApi() ?: mintFromBootstrapPage()
+            if (!fresh.isNullOrEmpty()) {
+                adopt(fresh, System.currentTimeMillis())
+                KLog.i(STREAM_TAG, "visitorData refreshed (len=${fresh.length})")
+            }
+            fresh
         }
     }
 
@@ -232,7 +270,12 @@ internal class VisitorIdentity(
     private fun adopt(token: String, now: Long) {
         cached = token
         cachedAt = now
-        prefs.edit().putString(KEY_TOKEN, token).putLong(KEY_TOKEN_AT, now).apply()
+        val vpnNow = com.sentup.android.data.isVpnActive(appContext)
+        prefs.edit()
+            .putString(KEY_TOKEN, token)
+            .putLong(KEY_TOKEN_AT, now)
+            .putBoolean(KEY_VPN_STATE, vpnNow)
+            .apply()
     }
 
     /**
@@ -240,20 +283,20 @@ internal class VisitorIdentity(
      * bytes and one round trip [verified July 2026] - then the bootstrap page.
      */
     private suspend fun mint(): String? = withContext(Dispatchers.IO) {
-        mintFromApi() ?: mintFromBootstrapPage()
+        synchronized(mintLock) {
+            mintFromApi() ?: mintFromBootstrapPage()
+        }
     }
 
     private fun mintFromApi(): String? = try {
+        val clientObj = JSONObject()
+            .put("clientName", "WEB")
+            .put("clientVersion", webClientVersion)
+            .put("hl", com.sentup.android.data.youtube.apiHl())
+        region()?.let { clientObj.put("gl", it) }
         val body = JSONObject().put(
             "context",
-            JSONObject().put(
-                "client",
-                JSONObject()
-                    .put("clientName", "WEB")
-                    .put("clientVersion", webClientVersion)
-                    .put("hl", com.sentup.android.data.youtube.apiHl())
-                    .put("gl", region()),
-            ),
+            JSONObject().put("client", clientObj),
         ).toString()
         val request = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
@@ -289,6 +332,9 @@ internal class VisitorIdentity(
         val html = com.sentup.android.data.VpnResilientNetwork
             .executeResilient(pageHttp, request)
             .use { it.body?.string().orEmpty() }
+        BOOTSTRAP_GL.find(html)?.groupValues?.get(1)?.let { gl ->
+            onDetectedRegion?.invoke(gl)
+        }
         BOOTSTRAP_TOKEN.find(html)
             ?.groupValues?.get(1)
             ?.replace("\\u003d", "=")
@@ -304,14 +350,16 @@ internal class VisitorIdentity(
         private const val KEY_TOKEN = "visitor_data"
         private const val KEY_TOKEN_AT = "visitor_data_at"
         private const val KEY_VETTED = "visitor_data_vetted"
+        private const val KEY_VPN_STATE = "visitor_data_vpn"
         private const val TTL_MS = 6 * 60 * 60 * 1000L
         private val BOOTSTRAP_TOKEN = Regex("\"visitorData\":\"(.*?)\"")
+        private val BOOTSTRAP_GL = Regex("\"INNERTUBE_CONTEXT_GL\":\"([A-Z]{2})\"")
 
         @Volatile private var cached: String? = null
         @Volatile private var cachedAt: Long = 0L
         @Volatile private var vetted: String? = null
         private val mutex = Mutex()
-        private val syncMintLock = Any()
+        private val mintLock = Any()
 
         /**
          * Which token signed each recent `/player` response, keyed by
@@ -340,7 +388,11 @@ internal class VisitorIdentity(
             vetted = null
             val editor = context.applicationContext
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().remove(KEY_TOKEN).remove(KEY_TOKEN_AT).remove(KEY_VETTED)
+                .edit()
+                .remove(KEY_TOKEN)
+                .remove(KEY_TOKEN_AT)
+                .remove(KEY_VETTED)
+                .remove(KEY_VPN_STATE)
             if (commitNow) editor.commit() else editor.apply()
         }
     }

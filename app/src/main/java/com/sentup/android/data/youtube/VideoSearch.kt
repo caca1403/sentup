@@ -2,6 +2,7 @@ package com.sentup.android.data.youtube
 
 import android.content.Context
 import com.sentup.android.data.SubscribedChannel
+import com.sentup.android.data.ThemePreferences
 import com.sentup.android.data.VideoFeedPage
 import com.sentup.android.data.VideoItem
 import com.sentup.android.data.VideoPlaylist
@@ -33,7 +34,11 @@ internal class VideoSearch(
     private val webApi: WebApi,
     private val newPipeGateway: NewPipeGateway,
 ) {
-    private data class VideoSearchKey(val query: String, val sort: VideoSearchSort)
+    private data class VideoSearchKey(
+        val query: String,
+        val sort: VideoSearchSort,
+        val shortsOnly: Boolean = false,
+    )
 
     private val videoSearchExtractorCache =
         mutableMapOf<VideoSearchKey, SearchExtractor>()
@@ -50,119 +55,132 @@ internal class VideoSearch(
         videoSearchContinuations.clear()
     }
 
-    /**
-     * Search for videos on YouTube (not YouTube Music).
-     * Returns VideoItem objects with view counts, channel info, etc.
-     * [dateFilter] restricts results by upload date via the `after:` search operator.
-     * [sort] picks the result order; anything but relevance goes through a direct
-     * InnerTube /search call (NewPipe's YouTube search cannot sort), falling back
-     * to the relevance-ordered NewPipe path if that call fails.
-     */
-    suspend fun searchVideos(
+    suspend fun searchVideosPage(
         query: String,
         dateFilter: VideoSearchDateFilter = VideoSearchDateFilter.ANY,
-        sort: VideoSearchSort = VideoSearchSort.RELEVANCE
-    ): List<VideoItem> = withContext(Dispatchers.IO) {
+        sort: VideoSearchSort = VideoSearchSort.RELEVANCE,
+        shortsOnly: Boolean = false,
+    ): VideoFeedPage = withContext(Dispatchers.IO) {
         val effectiveQuery = dateFilter.applyTo(query)
-        val key = VideoSearchKey(effectiveQuery, sort)
+        val key = VideoSearchKey(effectiveQuery, sort, shortsOnly)
         videoSearchExtractorCache.remove(key)
         videoSearchNextPageCache.remove(key)
         videoSearchContinuations.remove(key)
 
-        if (sort != VideoSearchSort.RELEVANCE) {
-            val sorted = searchVideosInnerTube(effectiveQuery, sort)
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (sorted != null) {
-                videoSearchContinuations[key] = sorted.continuation
-                return@withContext sorted.videos
-            }
-            KLog.w(YOUTUBE_TAG, "Sorted video search failed, falling back to relevance order")
+        val includeShorts = !ThemePreferences.isShortsHardBlocked(context)
+        if (shortsOnly && !includeShorts) {
+            return@withContext VideoFeedPage(emptyList())
         }
 
-        // Two engines, one answer box. Relevance search runs through NewPipe
-        // first because its extractor parses more result types than the
-        // InnerTube walk does, but a search that returns nothing when the
-        // extractor's request is refused is the worst failure this screen can
-        // have: the user cannot tell it apart from "no results for that word".
-        // So before an empty list goes back, the same query goes to InnerTube,
-        // and its pagination token is kept so "load more" still works there.
+        // Query InnerTube WEB /search first so Shorts shelves (gridShelfViewModel /
+        // shortsLockupViewModel) are preserved alongside normal videos; NewPipe v0.26.5
+        // skips Shorts shelves in search responses.
+        val direct = searchVideosInnerTube(effectiveQuery, sort, shortsOnly, includeShorts)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (direct != null && (direct.videos.isNotEmpty() || direct.shorts.isNotEmpty())) {
+            videoSearchContinuations[key] = direct.continuation
+            return@withContext direct
+        }
+        if (shortsOnly) return@withContext direct ?: VideoFeedPage(emptyList())
+
         try {
-            // Use YouTube videos filter (not music_videos)
             val searchExtractor = newPipeGateway.regionalSearchExtractor(effectiveQuery, listOf(FILTER_YOUTUBE_VIDEOS), "")
             searchExtractor.fetchPage()
 
-            // Cache for pagination (see searchVideosNext)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             videoSearchExtractorCache[key] = searchExtractor
             videoSearchNextPageCache[key] =
                 if (searchExtractor.initialPage.hasNextPage()) searchExtractor.initialPage.nextPage else null
 
             val extracted = searchExtractor.initialPage.items.toVideoItems(context)
-            if (extracted.isNotEmpty()) return@withContext extracted
-            KLog.w(YOUTUBE_TAG, "NewPipe video search returned nothing, trying InnerTube")
+            if (extracted.isNotEmpty()) {
+                val inlineShorts = extracted.filter { it.isShort }.map {
+                    com.sentup.android.data.ShortsItem(
+                        videoId = it.videoId,
+                        title = it.title,
+                        viewCount = it.viewCount,
+                        thumbnailUrl = it.thumbnailUrl,
+                        channelId = it.channelId,
+                        channelName = it.channelName,
+                    )
+                }
+                return@withContext VideoFeedPage(
+                    videos = extracted.filterNot { it.isShort },
+                    shorts = if (includeShorts) inlineShorts else emptyList(),
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            KLog.e(YOUTUBE_TAG, "NewPipe video search failed, trying InnerTube", e)
+            KLog.e(YOUTUBE_TAG, "NewPipe video search fallback failed", e)
         }
 
-        // The token is stored even when it is null: that is what tells
-        // searchVideosNext this query's pages now come from InnerTube and that
-        // there is no continuation to spend.
-        searchVideosInnerTube(effectiveQuery, VideoSearchSort.RELEVANCE)?.let {
-            videoSearchContinuations[key] = it.continuation
-            return@withContext it.videos
-        }
-        emptyList()
+        direct ?: VideoFeedPage(emptyList())
     }
+
+    suspend fun searchVideosPageNext(
+        query: String,
+        dateFilter: VideoSearchDateFilter = VideoSearchDateFilter.ANY,
+        sort: VideoSearchSort = VideoSearchSort.RELEVANCE,
+        shortsOnly: Boolean = false,
+    ): VideoFeedPage = withContext(Dispatchers.IO) {
+        try {
+            val includeShorts = !ThemePreferences.isShortsHardBlocked(context)
+            if (shortsOnly && !includeShorts) return@withContext VideoFeedPage(emptyList())
+            val key = VideoSearchKey(dateFilter.applyTo(query), sort, shortsOnly)
+            if (videoSearchContinuations.containsKey(key)) {
+                val token = videoSearchContinuations[key] ?: return@withContext VideoFeedPage(emptyList())
+                val response = webApi.postWatchApi("search", JSONObject()
+                    .put("context", webApi.webContext()).put("continuation", token))
+                    ?: return@withContext VideoFeedPage(emptyList())
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val page = parseVideoSearchPage(response, includeShorts)
+                videoSearchContinuations[key] = page.continuation?.takeUnless { it == token }
+                return@withContext page
+            }
+            if (shortsOnly) return@withContext VideoFeedPage(emptyList())
+            val extractor = videoSearchExtractorCache[key] ?: return@withContext VideoFeedPage(emptyList())
+            val pageInfo = videoSearchNextPageCache[key] ?: return@withContext VideoFeedPage(emptyList())
+            val nextPage = extractor.getPage(pageInfo)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            videoSearchNextPageCache[key] =
+                if (nextPage.hasNextPage()) nextPage.nextPage else null
+            val items = nextPage.items.toVideoItems(context)
+            VideoFeedPage(videos = items.filterNot { it.isShort })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            KLog.e(YOUTUBE_TAG, "Error loading more video results", e)
+            VideoFeedPage(emptyList())
+        }
+    }
+
+    suspend fun searchVideos(
+        query: String,
+        dateFilter: VideoSearchDateFilter = VideoSearchDateFilter.ANY,
+        sort: VideoSearchSort = VideoSearchSort.RELEVANCE
+    ): List<VideoItem> = searchVideosPage(query, dateFilter, sort, shortsOnly = false).videos
 
     /** Continue exactly the query, date window and sort used for page one. */
     suspend fun searchVideosNext(
         query: String,
         dateFilter: VideoSearchDateFilter = VideoSearchDateFilter.ANY,
         sort: VideoSearchSort = VideoSearchSort.RELEVANCE
-    ): List<VideoItem> = withContext(Dispatchers.IO) {
-        try {
-            val key = VideoSearchKey(dateFilter.applyTo(query), sort)
-            if (videoSearchContinuations.containsKey(key)) {
-                val token = videoSearchContinuations[key] ?: return@withContext emptyList()
-                val response = webApi.postWatchApi("search", JSONObject()
-                    .put("context", webApi.webContext()).put("continuation", token))
-                    ?: return@withContext emptyList()
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                val page = parseVideoSearchPage(response)
-                videoSearchContinuations[key] = page.continuation?.takeUnless { it == token }
-                return@withContext page.videos
-            }
-            val extractor = videoSearchExtractorCache[key] ?: return@withContext emptyList()
-            val pageInfo = videoSearchNextPageCache[key] ?: return@withContext emptyList()
-            val nextPage = extractor.getPage(pageInfo)
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            videoSearchNextPageCache[key] =
-                if (nextPage.hasNextPage()) nextPage.nextPage else null
-            nextPage.items.toVideoItems(context)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            KLog.e(YOUTUBE_TAG, "Error loading more video results", e)
-            emptyList()
-        }
-    }
+    ): List<VideoItem> = searchVideosPageNext(query, dateFilter, sort, shortsOnly = false).videos
 
-    /**
-     * Video search through a direct InnerTube /search call, used when a
-     * non-default sort order is picked. Results arrive as videoRenderers
-     * (legacy shape, still what /search returns signed out) or lockupViewModels;
-     * both parsers already exist for the feed. Verified July 2026.
-     */
-    private fun searchVideosInnerTube(query: String, sort: VideoSearchSort): VideoFeedPage? {
+    private fun searchVideosInnerTube(
+        query: String,
+        sort: VideoSearchSort,
+        shortsOnly: Boolean,
+        includeShorts: Boolean,
+    ): VideoFeedPage? {
         return try {
             val body = JSONObject()
                 .put("context", webApi.webContext())
                 .put("query", query)
-                .put("params", buildVideoSearchParams(sort))
+            buildVideoSearchParams(sort, shortsOnly)?.let { body.put("params", it) }
             val response = webApi.postWatchApi("search", body) ?: return null
-            parseVideoSearchPage(response)
+            parseVideoSearchPage(response, includeShorts)
         } catch (e: Exception) {
             KLog.e(YOUTUBE_TAG, "InnerTube video search failed", e)
             null
@@ -170,13 +188,23 @@ internal class VideoSearch(
     }
 
     /**
-     * Base64url protobuf for the /search `params` field: sort order (field 1)
-     * plus a filter block (field 2) pinning the result type to videos, the same
-     * values the youtube.com filter sheet puts in the `sp` URL param.
-     * Verified July 2026.
+     * Protobuf `params` for `/search`:
+     * - Standard relevance search omits `params` so YouTube includes Shorts shelves.
+     * - Sorted standard search sends only sort order (keeps Shorts shelves on UPLOAD_DATE).
+     * - Shorts-only search uses YouTube's Shorts filter (`EgIQCQ%3D%3D`) or
+     *   Shorts + UPLOAD_DATE (`CAISAhAJ`).
      */
-    private fun buildVideoSearchParams(sort: VideoSearchSort): String {
-        val bytes = byteArrayOf(0x08, sort.code.toByte(), 0x12, 0x02, 0x10, 0x01)
+    private fun buildVideoSearchParams(sort: VideoSearchSort, shortsOnly: Boolean): String? {
+        if (shortsOnly) {
+            return if (sort == VideoSearchSort.UPLOAD_DATE) {
+                val bytes = byteArrayOf(0x08, sort.code.toByte(), 0x12, 0x02, 0x10, 0x09)
+                Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+            } else {
+                SHORTS_FILTER_PARAMS
+            }
+        }
+        if (sort == VideoSearchSort.RELEVANCE) return null
+        val bytes = byteArrayOf(0x08, sort.code.toByte())
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
@@ -261,3 +289,4 @@ internal class VideoSearch(
 private const val FILTER_YOUTUBE_VIDEOS = "videos"
 private const val FILTER_YOUTUBE_PLAYLISTS = "playlists"
 private const val FILTER_YOUTUBE_CHANNELS = "channels"
+internal const val SHORTS_FILTER_PARAMS = "EgIQCQ=="

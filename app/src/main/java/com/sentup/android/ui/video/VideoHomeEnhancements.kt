@@ -1,12 +1,13 @@
 package com.sentup.android.ui.video
 
-import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,57 +25,60 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Podcasts
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.WatchLater
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.sentup.android.R
 import com.sentup.android.data.DownloadedVideo
 import com.sentup.android.data.SubscribedChannel
 import com.sentup.android.data.VideoItem
@@ -82,8 +86,9 @@ import com.sentup.android.data.VideoPlaylist
 import com.sentup.android.data.googleImageAtSize
 import com.sentup.android.ui.theme.SentupGroup
 import com.sentup.android.ui.theme.SentupRadii
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private val NetflixCrimson = Color(0xFFE50914)
 
 enum class VideoFeedSortMode(val label: String) {
     Default("Akış"),
@@ -92,6 +97,13 @@ enum class VideoFeedSortMode(val label: String) {
     Newest("En Yeni"),
     Shuffled("Karışık")
 }
+
+private data class EditorialTopicSpec(
+    val title: String,
+    val query: String,
+    val icon: ImageVector,
+    val accent: Color
+)
 
 internal fun applyEnhancedVideoFeedFilters(
     base: List<VideoItem>,
@@ -124,7 +136,7 @@ internal fun applyEnhancedVideoFeedFilters(
 }
 
 private fun formatDurationCompact(seconds: Long): String {
-    if (seconds <= 0L) return "Canlı / Süre Yok"
+    if (seconds <= 0L) return "CANLI"
     val h = seconds / 3600L
     val m = (seconds % 3600L) / 60L
     val s = seconds % 60L
@@ -132,21 +144,15 @@ private fun formatDurationCompact(seconds: Long): String {
     else String.format("%d:%02d", m, s)
 }
 
-private fun isVideoUploadedRecently(video: VideoItem): Boolean {
-    val pub = video.publishedAtMs
-    if (pub != null && pub > 0L) {
-        return System.currentTimeMillis() - pub <= 48L * 3600_000L
-    }
-    val date = video.uploadedDate?.lowercase().orEmpty()
-    return listOf("hour", "minute", "saat", "dakika", "saniye", "bugün", "today", "just now").any { it in date }
-}
-
 /**
- * Top command center for Video Home:
- * Includes inline live search, multi-sort selector, break reminder timer,
- * subscribed creator filter strip, watchlists hub, telemetry & queue launcher,
- * and instant topic launcher.
+ * Clean single-row feed header for Video Home.
+ *
+ * Keeps the viewport clear so video cards appear immediately while placing
+ * sorting, layout density, queue-all, shuffle play, and cinema-style Topic Top 10
+ * charts inside a focused Akış Stüdyosu sheet.
  */
+@Suppress("UNUSED_PARAMETER")
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoHomeCommandHeader(
     rawVideos: List<VideoItem>,
@@ -172,133 +178,125 @@ fun VideoHomeCommandHeader(
     onQuickWatchLater: (VideoItem) -> Unit,
     onLoadTopicTop10: suspend (String) -> List<VideoItem>,
     onEnqueueVideoList: ((List<VideoItem>) -> Unit)? = null,
+    feedChip: Int = 0,
+    onFeedChipChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val topicScope = androidx.compose.runtime.rememberCoroutineScope()
+    val topicScope = rememberCoroutineScope()
+    var showControlsSheet by rememberSaveable { mutableStateOf(false) }
+    var showInlineSearch by rememberSaveable { mutableStateOf(false) }
     var expandedTopic by rememberSaveable { mutableStateOf<String?>(null) }
     var topicVideosCache by remember { mutableStateOf<Map<String, List<VideoItem>>>(emptyMap()) }
     var isTopicLoading by remember { mutableStateOf(false) }
-    var showInlineSearch by rememberSaveable { mutableStateOf(false) }
-    var breakLimitMinutes by rememberSaveable { mutableIntStateOf(0) }
-    var breakElapsedSec by rememberSaveable { mutableIntStateOf(0) }
-    var breakAlertShown by remember { mutableStateOf(false) }
 
-    LaunchedEffect(breakLimitMinutes) {
-        breakElapsedSec = 0
-        breakAlertShown = false
-        if (breakLimitMinutes <= 0) return@LaunchedEffect
-        while (true) {
-            delay(1000L)
-            breakElapsedSec++
-            if (!breakAlertShown && breakElapsedSec >= breakLimitMinutes * 60) {
-                breakAlertShown = true
-                Toast.makeText(
-                    context,
-                    "$breakLimitMinutes dakikalık izleme hedefin doldu — kısa bir mola ver!",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-    }
-
-    val totalSeconds = remember(filteredVideos) {
-        filteredVideos.sumOf { it.duration.coerceAtLeast(0L) }
-    }
-    val totalMinutes = totalSeconds / 60L
     val liveCount = remember(rawVideos) { rawVideos.count { it.isLive } }
+    val hasActiveControls = sortMode != VideoFeedSortMode.Default ||
+        expandedTopic != null ||
+        selectedCreatorFilter != null
+
+    val topicSpecs = remember {
+        listOf(
+            EditorialTopicSpec("Teknoloji & AI", "türkiye teknoloji yapay zeka popüler", Icons.Rounded.Memory, Color(0xFF3B82F6)),
+            EditorialTopicSpec("Belgesel & Bilim", "türkiye bilim tarih belgesel", Icons.Rounded.Science, Color(0xFF10B981)),
+            EditorialTopicSpec("Oyun & E-Spor", "türkiye oyun popüler videolar", Icons.Rounded.SportsEsports, Color(0xFF8B5CF6)),
+            EditorialTopicSpec("Konser & Müzik", "türkiye canlı konser performans", Icons.Rounded.MusicNote, Color(0xFFEC4899)),
+            EditorialTopicSpec("Podcast", "türkiye en popüler podcast sohbet", Icons.Rounded.Podcasts, Color(0xFFF59E0B)),
+            EditorialTopicSpec("Sinema & Dizi", "türkiye sinema dizi inceleme", Icons.Rounded.Movie, NetflixCrimson),
+            EditorialTopicSpec("Spor & Gündem", "türkiye spor gündem özet", Icons.Rounded.EmojiEvents, Color(0xFF06B6D4))
+        )
+    }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Feature 1 + 2: Inline Search Bar + Telemetry / Action Strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = SentupGroup.inset),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = SentupGroup.inset),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = RoundedCornerShape(SentupRadii.pill),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.weight(1f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = buildString {
-                            append("${filteredVideos.size} video")
-                            if (totalMinutes > 0) append(" • ${totalMinutes / 60}sa ${totalMinutes % 60}dk")
-                            if (liveCount > 0) append(" • $liveCount CANLI")
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            item(key = "vh_controls_btn") {
+                CompactFeedActionIconPill(
+                    icon = Icons.Rounded.Tune,
+                    contentDescription = "Akış Stüdyosu",
+                    active = hasActiveControls,
+                    onClick = { showControlsSheet = true }
+                )
             }
-            FilledTonalIconButton(
-                onClick = { showInlineSearch = !showInlineSearch },
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(
-                    imageVector = if (showInlineSearch || searchQuery.isNotBlank()) Icons.Rounded.Close else Icons.Rounded.Search,
+            item(key = "vh_search_btn") {
+                CompactFeedActionIconPill(
+                    icon = if (showInlineSearch || searchQuery.isNotBlank()) Icons.Rounded.Close else Icons.Rounded.Search,
                     contentDescription = "Akışta Ara",
-                    modifier = Modifier.size(18.dp)
+                    active = showInlineSearch || searchQuery.isNotBlank(),
+                    onClick = {
+                        if (showInlineSearch || searchQuery.isNotBlank()) {
+                            onSearchQueryChange("")
+                            showInlineSearch = false
+                        } else {
+                            showInlineSearch = true
+                        }
+                    }
                 )
             }
-            FilledTonalIconButton(
-                onClick = onToggleCompactLayout,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ViewAgenda,
-                    contentDescription = if (isCompactLayout) "Geniş Kart" else "Kompakt Kart",
-                    modifier = Modifier.size(18.dp)
+            item(key = "vh_chip_all") {
+                SentupActionPill(
+                    label = stringResource(R.string.filter_all),
+                    onClick = { onFeedChipChange(0) },
+                    filled = feedChip == 0
                 )
             }
-            FilledTonalIconButton(
-                onClick = onEnqueueAllVisible,
-                enabled = filteredVideos.isNotEmpty(),
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                    contentDescription = "Sıraya Ekle",
-                    modifier = Modifier.size(18.dp)
+            item(key = "vh_chip_unwatched") {
+                SentupActionPill(
+                    label = stringResource(R.string.vh_chip_unwatched),
+                    onClick = { onFeedChipChange(2) },
+                    filled = feedChip == 2
+                )
+            }
+            item(key = "vh_chip_live") {
+                val liveLabel = if (liveCount > 0) {
+                    "${stringResource(R.string.topic_live)} ($liveCount)"
+                } else {
+                    stringResource(R.string.topic_live)
+                }
+                SentupActionPill(
+                    label = liveLabel,
+                    onClick = { onFeedChipChange(1) },
+                    filled = feedChip == 1
+                )
+            }
+            item(key = "vh_chip_short") {
+                SentupActionPill(
+                    label = "Kısa",
+                    onClick = { onFeedChipChange(3) },
+                    filled = feedChip == 3
+                )
+            }
+            item(key = "vh_chip_long") {
+                SentupActionPill(
+                    label = "Uzun",
+                    onClick = { onFeedChipChange(4) },
+                    filled = feedChip == 4
                 )
             }
         }
 
-        if (showInlineSearch || searchQuery.isNotBlank()) {
+        AnimatedVisibility(visible = showInlineSearch || searchQuery.isNotBlank()) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
-                placeholder = { Text("Ana akışta başlık veya kanal ara...") },
+                placeholder = { Text("Başlık veya kanal ara...") },
                 singleLine = true,
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                trailingIcon = if (searchQuery.isNotBlank()) {
-                    {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Temizle", modifier = Modifier.size(16.dp))
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            onSearchQueryChange("")
+                            showInlineSearch = false
                         }
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Kapat", modifier = Modifier.size(16.dp))
                     }
-                } else null,
+                },
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -306,124 +304,37 @@ fun VideoHomeCommandHeader(
             )
         }
 
-        // Feature 3: Multi-Sort Chips + Watch Break Reminder Timer + Shuffle Action
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = SentupGroup.inset),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(VideoFeedSortMode.entries, key = { "vsort_${it.name}" }) { mode ->
-                FilterChip(
-                    selected = sortMode == mode,
-                    onClick = { onSortModeChange(mode) },
-                    label = { Text(mode.label) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (mode == VideoFeedSortMode.Shuffled) Icons.Rounded.Shuffle else Icons.AutoMirrored.Rounded.Sort,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                )
-            }
-            item(key = "v_break_timer") {
-                val activeText = when {
-                    breakLimitMinutes <= 0 -> "Mola Zamanlayıcı"
-                    breakAlertShown -> "Mola Vakti!"
-                    else -> {
-                        val remSec = (breakLimitMinutes * 60 - breakElapsedSec).coerceAtLeast(0)
-                        "Mola: ${remSec / 60}:${(remSec % 60).toString().padStart(2, '0')}"
-                    }
+        if (sortMode != VideoFeedSortMode.Default || selectedCreatorFilter != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SentupGroup.inset),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (sortMode != VideoFeedSortMode.Default) {
+                    FilterChip(
+                        selected = true,
+                        onClick = { onSortModeChange(VideoFeedSortMode.Default) },
+                        label = { Text("Sıralama: ${sortMode.label}") },
+                        trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                    )
                 }
-                FilterChip(
-                    selected = breakLimitMinutes > 0,
-                    onClick = {
-                        breakLimitMinutes = when (breakLimitMinutes) {
-                            0 -> 20
-                            20 -> 45
-                            45 -> 60
-                            else -> 0
-                        }
-                    },
-                    label = { Text(activeText) },
-                    leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(15.dp)) }
-                )
-            }
-            item(key = "v_shuffle_all") {
-                FilterChip(
-                    selected = false,
-                    enabled = filteredVideos.isNotEmpty(),
-                    onClick = onShufflePlay,
-                    label = { Text("Rastgele Başlat") },
-                    leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
-            }
-        }
-
-        // Feature 4: Instant Topic Discovery Launcher Strip + Netflix-Style Top 10 Ranked Showcase
-        val topicSpecs = remember {
-            listOf(
-                "Teknoloji & AI" to "türkiye teknoloji yapay zeka popüler",
-                "Belgesel & Bilim" to "türkiye bilim tarih belgesel",
-                "Oyun & E-Spor" to "türkiye oyun popüler videolar",
-                "Konser & Müzik" to "türkiye canlı konser performans",
-                "Podcast" to "türkiye en popüler podcast sohbet",
-                "Sinema & Dizi" to "türkiye sinema dizi inceleme",
-                "Spor & Gündem" to "türkiye spor gündem özet"
-            )
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = SentupGroup.inset),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(topicSpecs, key = { "vtopic_${it.first}" }) { (label, query) ->
-                val active = expandedTopic == label
-                Surface(
-                    onClick = {
-                        if (active) {
-                            expandedTopic = null
-                        } else {
-                            expandedTopic = label
-                            if (topicVideosCache[label].isNullOrEmpty()) {
-                                isTopicLoading = true
-                                topicScope.launch {
-                                    val fetched = runCatching { onLoadTopicTop10(query) }
-                                        .getOrDefault(emptyList())
-                                        .distinctBy { it.videoId }
-                                        .take(10)
-                                    topicVideosCache = topicVideosCache + (label to fetched)
-                                    if (expandedTopic == label) isTopicLoading = false
-                                }
-                            } else {
-                                isTopicLoading = false
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(SentupRadii.pill),
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Explore,
-                            contentDescription = null,
-                            tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                        )
+                if (selectedCreatorFilter != null) {
+                    FilterChip(
+                        selected = true,
+                        onClick = { onSelectCreatorFilter(null) },
+                        label = { Text("Kanal filtresi") },
+                        trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                    )
+                    TextButton(onClick = { onOpenChannel(selectedCreatorFilter) }) {
+                        Text("Kanala Git")
                     }
                 }
             }
         }
 
-        androidx.compose.animation.AnimatedVisibility(visible = expandedTopic != null) {
+        AnimatedVisibility(visible = expandedTopic != null) {
             val topicTitle = expandedTopic ?: return@AnimatedVisibility
             val rankedList = topicVideosCache[topicTitle].orEmpty()
             NetflixTop10RankedDrawer(
@@ -439,331 +350,233 @@ fun VideoHomeCommandHeader(
                 onClose = { expandedTopic = null }
             )
         }
+    }
 
-        // Feature 5: Followed Creators Quick Filter & Avatar Rail
-        if (subscribedChannels.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = SentupGroup.inset),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+    if (showControlsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showControlsSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                items(subscribedChannels.take(18), key = { "vh_sub_${it.channelId}" }) { ch ->
-                    val isSelected = selectedCreatorFilter == ch.channelId ||
-                        selectedCreatorFilter.equals(ch.name, ignoreCase = true)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                // Editorial Studio Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .width(64.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                onSelectCreatorFilter(if (isSelected) null else ch.channelId)
-                            }
-                            .padding(vertical = 4.dp)
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .then(
-                                    if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                    else Modifier
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (!ch.avatarUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = googleImageAtSize(ch.avatarUrl, 120),
-                                    contentDescription = ch.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(Icons.Rounded.Person, contentDescription = null)
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = ch.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                }
-            }
-            if (selectedCreatorFilter != null) {
-                Row(
-                    modifier = Modifier.padding(horizontal = SentupGroup.inset),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = true,
-                        onClick = { onSelectCreatorFilter(null) },
-                        label = { Text("Kanal filtresini kaldır") },
-                        trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(15.dp)) }
-                    )
-                    TextButton(onClick = { onOpenChannel(selectedCreatorFilter) }) {
-                        Text("Kanala Git")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Akış Stüdyosu",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${filteredVideos.size} video hazır",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (hasActiveControls || feedChip != 0 || searchQuery.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                onSortModeChange(VideoFeedSortMode.Default)
+                                onFeedChipChange(0)
+                                onSelectCreatorFilter(null)
+                                onSearchQueryChange("")
+                                showInlineSearch = false
+                                expandedTopic = null
+                            }
+                        ) {
+                            Text("Sıfırla")
+                        }
                     }
                 }
-            }
-        }
 
-        // Feature 6: Video Watchlists & Watch Later Shortcut Strip
-        if (watchlists.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = SentupGroup.inset),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(watchlists.take(10), key = { "vh_wl_${it.playlistId}" }) { wl ->
+                // 1. Connected Segmented Sort Tray
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Sıralama",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                     Surface(
-                        onClick = { onOpenWatchlist(wl) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = if (wl.playlistId.contains("WL")) Icons.Rounded.WatchLater else Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column {
-                                Text(wl.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                wl.videoCountText?.let { count ->
-                                    Text(count, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            VideoFeedSortMode.entries.forEach { mode ->
+                                val selected = sortMode == mode
+                                val segColor by animateColorAsState(
+                                    targetValue = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    },
+                                    label = "sortSegColor"
+                                )
+                                Surface(
+                                    onClick = { onSortModeChange(mode) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = segColor,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
+                                    )
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
 
-        // Feature 7: Offline Downloads Vault Bar (visible online too)
-        if (downloadedVideos.isNotEmpty()) {
-            Surface(
-                onClick = { onPlayDownloaded(downloadedVideos.first()) },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = SentupGroup.inset)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DownloadDone,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                // 2. View & Quick Actions
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Görünüm & Hızlı İşlemler",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Çevrimdışı Hazır Video Kasası (${downloadedVideos.size})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Son indirilen: ${downloadedVideos.first().title}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = { onPlayDownloaded(downloadedVideos.first()) },
-                        shape = RoundedCornerShape(SentupRadii.pill)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("İzle")
+                        SheetActionTile(
+                            icon = Icons.Rounded.ViewAgenda,
+                            label = if (isCompactLayout) "Geniş Kart" else "Kompakt Kart",
+                            active = isCompactLayout,
+                            onClick = {
+                                onToggleCompactLayout()
+                                showControlsSheet = false
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SheetActionTile(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = "Sıraya Ekle",
+                            enabled = filteredVideos.isNotEmpty(),
+                            onClick = {
+                                onEnqueueAllVisible()
+                                showControlsSheet = false
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SheetActionTile(
+                            icon = Icons.Rounded.Shuffle,
+                            label = "Rastgele",
+                            enabled = filteredVideos.isNotEmpty(),
+                            onClick = {
+                                onShufflePlay()
+                                showControlsSheet = false
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
-            }
-        }
 
-        // Feature 8: Watch History / Last Session Resume Summary Card
-        val latestWatched = watchHistory.firstOrNull()
-        if (latestWatched != null) {
-            val historyMins = watchHistory.sumOf { (it.duration / 60L).coerceAtLeast(0L) }
-            Surface(
-                onClick = { onPlayVideo(latestWatched) },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = SentupGroup.inset)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column(modifier = Modifier.weight(1f)) {
+                // 3. Cinema Top 10 Topic Grid
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = NetflixCrimson
+                        ) {
+                            Text(
+                                text = "TOP 10",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                         Text(
-                            text = "İzleme Geçmişi • ${watchHistory.size} video (~$historyMins dk)",
+                            text = "Türkiye Sıralamaları",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = "Son izlenen: ${latestWatched.title}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
-                    IconButton(onClick = { onQuickWatchLater(latestWatched) }) {
-                        Icon(Icons.Rounded.WatchLater, contentDescription = "Daha Sonra İzle")
-                    }
-                }
-            }
-        }
-
-        // Feature 9: Live Streams Radar Shelf (if any live videos are present)
-        val liveVideos = remember(rawVideos) { rawVideos.filter { it.isLive }.take(10) }
-        if (liveVideos.isNotEmpty()) {
-            VideoHomeShowcaseCarousel(
-                title = "Şu An Canlı Yayınlar",
-                badge = "CANLI",
-                videos = liveVideos,
-                onVideoClick = onPlayVideo,
-                onWatchLater = onQuickWatchLater,
-                onOpenChannel = onOpenChannel
-            )
-        }
-    }
-}
-
-/**
- * Mid/lower feed enrichment carousels for Video Home:
- * Fresh Today Uploads, Podcast / Long-Form Audio Mode (>15m), Quick Break Bites (1-6m),
- * and Creator Diversity Spotlight.
- */
-@Composable
-fun VideoHomeShowcaseShelves(
-    videos: List<VideoItem>,
-    onVideoClick: (VideoItem) -> Unit,
-    onWatchLater: (VideoItem) -> Unit,
-    onEnqueueVideo: ((VideoItem) -> Unit)?,
-    onOpenChannel: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Feature 10: Fresh Uploads Today
-        val freshToday = remember(videos) {
-            videos.filter(::isVideoUploadedRecently).take(12)
-        }
-        if (freshToday.size >= 2) {
-            VideoHomeShowcaseCarousel(
-                title = "Bugünün Taze Yüklemeleri",
-                badge = "YENİ",
-                videos = freshToday,
-                onVideoClick = onVideoClick,
-                onWatchLater = onWatchLater,
-                onOpenChannel = onOpenChannel,
-                onEnqueueVideo = onEnqueueVideo
-            )
-        }
-
-        // Feature 11: Podcast / Long-Form Focus Shelf (15+ min)
-        val longForm = remember(videos) {
-            videos.filter { !it.isLive && it.duration >= 900L }.take(12)
-        }
-        if (longForm.size >= 2) {
-            VideoHomeShowcaseCarousel(
-                title = "Podcast & Derinlemesine (15+ dk)",
-                badge = "UZUN",
-                videos = longForm,
-                onVideoClick = onVideoClick,
-                onWatchLater = onWatchLater,
-                onOpenChannel = onOpenChannel,
-                onEnqueueVideo = onEnqueueVideo
-            )
-        }
-
-        // Feature 12: Quick Break Bites (1-6 min)
-        val quickBites = remember(videos) {
-            videos.filter { !it.isLive && it.duration in 60L..360L }.take(12)
-        }
-        if (quickBites.size >= 2) {
-            VideoHomeShowcaseCarousel(
-                title = "Hızlı Mola Videoları (1-6 dk)",
-                badge = "KISA",
-                videos = quickBites,
-                onVideoClick = onVideoClick,
-                onWatchLater = onWatchLater,
-                onOpenChannel = onOpenChannel,
-                onEnqueueVideo = onEnqueueVideo
-            )
-        }
-
-        // Feature 13: Unique Creators Spotlight Carousel (one latest pick per channel)
-        val creatorPicks = remember(videos) {
-            videos.filter { it.channelName.isNotBlank() }
-                .distinctBy { it.channelId ?: it.channelName.lowercase() }
-                .take(12)
-        }
-        if (creatorPicks.size >= 3) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Farklı Kanallardan Seçkiler",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = SentupGroup.inset)
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = SentupGroup.inset),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(creatorPicks, key = { "vcre_${it.videoId}" }) { video ->
-                        Surface(
-                            onClick = { onOpenChannel(video.channelNavigationReference) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.width(170.dp)
-                        ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        topicSpecs.chunked(2).forEach { pair ->
                             Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (!video.channelIconUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = googleImageAtSize(video.channelIconUrl, 120),
-                                            contentDescription = video.channelName,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    }
+                                pair.forEach { spec ->
+                                    val active = expandedTopic == spec.title
+                                    TopicGridCard(
+                                        spec = spec,
+                                        active = active,
+                                        onClick = {
+                                            if (active) {
+                                                expandedTopic = null
+                                            } else {
+                                                expandedTopic = spec.title
+                                                if (topicVideosCache[spec.title].isNullOrEmpty()) {
+                                                    isTopicLoading = true
+                                                    topicScope.launch {
+                                                        val fetched = runCatching { onLoadTopicTop10(spec.query) }
+                                                            .getOrDefault(emptyList())
+                                                            .distinctBy { it.videoId }
+                                                            .take(10)
+                                                        topicVideosCache = topicVideosCache + (spec.title to fetched)
+                                                        if (expandedTopic == spec.title) isTopicLoading = false
+                                                    }
+                                                } else {
+                                                    isTopicLoading = false
+                                                }
+                                            }
+                                            showControlsSheet = false
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(video.channelName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(video.title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -774,129 +587,187 @@ fun VideoHomeShowcaseShelves(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VideoHomeShowcaseCarousel(
-    title: String,
-    badge: String,
-    videos: List<VideoItem>,
-    onVideoClick: (VideoItem) -> Unit,
-    onWatchLater: (VideoItem) -> Unit,
-    onOpenChannel: (String) -> Unit,
-    onEnqueueVideo: ((VideoItem) -> Unit)? = null
+private fun CompactFeedActionIconPill(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    onClick: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(SentupRadii.pill),
+        color = if (active) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = if (active) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+        } else {
+            null
+        }
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetActionTile(
+    icon: ImageVector,
+    label: String,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        color = when {
+            active -> MaterialTheme.colorScheme.primaryContainer
+            enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            !enabled -> MaterialTheme.colorScheme.surfaceContainer
+                            active -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        active -> MaterialTheme.colorScheme.onPrimary
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                    active -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopicGridCard(
+    spec: EditorialTopicSpec,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            width = if (active) 1.5.dp else 1.dp,
+            color = if (active) spec.accent else spec.accent.copy(alpha = 0.25f)
+        ),
+        modifier = modifier
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = SentupGroup.inset),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Surface(
-                shape = RoundedCornerShape(SentupRadii.pill),
-                color = MaterialTheme.colorScheme.primaryContainer
-            ) {
-                Text(
-                    text = badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            spec.accent.copy(alpha = if (active) 0.28f else 0.14f),
+                            Color.Transparent
+                        )
+                    )
                 )
-            }
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = SentupGroup.inset),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(videos, key = { "vc_${badge}_${it.videoId}" }) { video ->
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .width(214.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .combinedClickable(
-                            onClick = { onVideoClick(video) },
-                            onLongClick = { onWatchLater(video) }
-                        )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(spec.accent.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = spec.icon,
+                    contentDescription = null,
+                    tint = spec.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = spec.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(114.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                        ) {
-                            if (!video.thumbnailUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = googleImageAtSize(video.thumbnailUrl, 480),
-                                    contentDescription = video.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(6.dp)
-                            ) {
-                                Text(
-                                    text = if (video.isLive) "CANLI" else formatDurationCompact(video.duration),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(NetflixCrimson)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    ) {
                         Text(
-                            text = video.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            text = "TOP 10",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            fontWeight = FontWeight.Black,
+                            color = Color.White
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = video.channelName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onOpenChannel(video.channelNavigationReference) }
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                if (onEnqueueVideo != null) {
-                                    IconButton(
-                                        onClick = { onEnqueueVideo(video) },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = "Sıraya ekle", modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onWatchLater(video) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Rounded.WatchLater, contentDescription = "Daha sonra izle", modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
+                    }
+                    if (active) {
+                        Text(
+                            text = "Açık",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = spec.accent,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -905,7 +776,7 @@ private fun VideoHomeShowcaseCarousel(
 }
 
 /**
- * Netflix-style expandable Top-10 Ranked drawer showing ranked Turkey results for a selected topic.
+ * Cinema-grade Netflix-inspired Top 10 Ranked showcase for a selected Turkey topic.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -920,20 +791,26 @@ private fun NetflixTop10RankedDrawer(
     onClose: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, NetflixCrimson.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = SentupGroup.inset)
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                shape = RoundedCornerShape(22.dp)
-            )
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            NetflixCrimson.copy(alpha = 0.14f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .padding(vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -942,40 +819,52 @@ private fun NetflixTop10RankedDrawer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primary
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(NetflixCrimson)
+                    )
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = "TOP 10",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Black,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                color = Color.White,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(NetflixCrimson)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                            Text(
+                                text = "TÜRKİYE'DE BUGÜN",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Text(
-                            text = "Türkiye • $topicTitle",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
+                            text = topicTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = "İzlenme sırasına göre en popüler 10 video",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (onEnqueueAll != null) {
                         FilledTonalButton(
@@ -987,8 +876,15 @@ private fun NetflixTop10RankedDrawer(
                             Text("Tümünü Sırala", style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Kapat", modifier = Modifier.size(18.dp))
+                    Surface(
+                        onClick = onClose,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Kapat", modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -998,12 +894,13 @@ private fun NetflixTop10RankedDrawer(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(140.dp),
+                            .height(150.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        androidx.compose.material3.CircularProgressIndicator(strokeWidth = 2.5.dp)
+                        CircularProgressIndicator(strokeWidth = 2.5.dp, color = NetflixCrimson)
                     }
                 }
+
                 videos.isEmpty() -> {
                     Text(
                         text = "Bu başlıkta şu an video getirilemedi — lütfen tekrar dene.",
@@ -1012,6 +909,7 @@ private fun NetflixTop10RankedDrawer(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                     )
                 }
+
                 else -> {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 14.dp),
@@ -1021,29 +919,63 @@ private fun NetflixTop10RankedDrawer(
                             val rank = idx + 1
                             Box(
                                 modifier = Modifier
-                                    .width(236.dp)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .width(if (rank >= 10) 264.dp else 246.dp)
+                                    .clip(RoundedCornerShape(18.dp))
                                     .combinedClickable(
                                         onClick = { onPlayVideo(video) },
                                         onLongClick = { onWatchLater(video) }
                                     )
                             ) {
-                                // Main Ranked Card offset right so the giant rank digit overlaps cleanly like Netflix Top 10
+                                // Giant outlined Netflix rank numeral tucked behind the left edge
+                                val numeralStyle = MaterialTheme.typography.displayLarge.copy(
+                                    fontSize = if (rank >= 10) 76.sp else 88.sp,
+                                    lineHeight = if (rank >= 10) 76.sp else 88.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = if (rank >= 10) (-4).sp else 0.sp
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(bottom = 14.dp)
+                                ) {
+                                    Text(
+                                        text = "$rank",
+                                        style = numeralStyle,
+                                        color = Color.White.copy(alpha = 0.08f)
+                                    )
+                                    Text(
+                                        text = "$rank",
+                                        style = numeralStyle.copy(
+                                            drawStyle = Stroke(width = 6f, join = StrokeJoin.Round)
+                                        ),
+                                        color = if (rank <= 3) {
+                                            NetflixCrimson.copy(alpha = 0.85f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.72f)
+                                        }
+                                    )
+                                }
+
+                                // Poster card overlapping the numeral
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 24.dp)
+                                        .padding(start = if (rank >= 10) 50.dp else 38.dp)
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(114.dp)
+                                                .height(124.dp)
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                                         ) {
@@ -1055,9 +987,21 @@ private fun NetflixTop10RankedDrawer(
                                                     modifier = Modifier.fillMaxSize()
                                                 )
                                             }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            listOf(
+                                                                Color.Transparent,
+                                                                Color.Black.copy(alpha = 0.72f)
+                                                            )
+                                                        )
+                                                    )
+                                            )
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                color = NetflixCrimson,
                                                 modifier = Modifier
                                                     .align(Alignment.TopStart)
                                                     .padding(6.dp)
@@ -1066,13 +1010,13 @@ private fun NetflixTop10RankedDrawer(
                                                     text = "#$rank",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Black,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    color = Color.White,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                                color = Color.Black.copy(alpha = 0.78f),
                                                 modifier = Modifier
                                                     .align(Alignment.BottomEnd)
                                                     .padding(6.dp)
@@ -1081,6 +1025,7 @@ private fun NetflixTop10RankedDrawer(
                                                     text = if (video.isLive) "CANLI" else formatDurationCompact(video.duration),
                                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                                     fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -1110,7 +1055,7 @@ private fun NetflixTop10RankedDrawer(
                                                     Text(
                                                         text = video.viewCount,
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.primary,
+                                                        color = NetflixCrimson.copy(alpha = 0.9f),
                                                         maxLines = 1
                                                     )
                                                 }
@@ -1123,28 +1068,6 @@ private fun NetflixTop10RankedDrawer(
                                             }
                                         }
                                     }
-                                }
-
-                                // Oversized Stylized Netflix Top-10 Rank Numeral tucked overlapping the left edge
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(top = 62.dp)
-                                        .border(
-                                            1.5.dp,
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                ) {
-                                    Text(
-                                        text = "$rank",
-                                        style = MaterialTheme.typography.displaySmall,
-                                        fontWeight = FontWeight.Black,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
-                                    )
                                 }
                             }
                         }

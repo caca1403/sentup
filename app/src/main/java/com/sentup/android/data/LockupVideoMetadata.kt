@@ -27,7 +27,10 @@ internal fun parseLockupVideoStats(parts: List<Pair<String, String?>>): LockupVi
                 val searchable = "$value ${accessibilityLabel.orEmpty()}"
                 when {
                     searchable.contains("view", ignoreCase = true) ||
-                        searchable.contains("watching", ignoreCase = true) -> {
+                        searchable.contains("watching", ignoreCase = true) ||
+                        searchable.contains("görüntülenme", ignoreCase = true) ||
+                        searchable.contains("izlenme", ignoreCase = true) ||
+                        searchable.contains("izliyor", ignoreCase = true) -> {
                         if (viewCount.isBlank()) viewCount = value
                     }
                     value.isUploadDateText() -> {
@@ -49,6 +52,9 @@ internal fun parseLockupVideoStats(parts: List<Pair<String, String?>>): LockupVi
 
 private fun String.isUploadDateText(): Boolean =
     contains("ago", ignoreCase = true) ||
+        contains("önce", ignoreCase = true) ||
         startsWith("streamed ", ignoreCase = true) ||
         startsWith("premiered ", ignoreCase = true) ||
-        matches(Regex("""\d+\s*(?:s|m|h|d|w|mo|y)\s+ago""", RegexOption.IGNORE_CASE))
+        contains("yayınlandı", ignoreCase = true) ||
+        matches(Regex("""\d+\s*(?:s|m|h|d|w|mo|y)\s+ago""", RegexOption.IGNORE_CASE)) ||
+        matches(Regex("""\d+\s*(?:sn|dk|sa|gün|hafta|ay|yıl)\.?\s+önce""", RegexOption.IGNORE_CASE))

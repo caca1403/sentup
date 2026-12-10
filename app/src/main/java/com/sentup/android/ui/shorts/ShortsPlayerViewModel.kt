@@ -217,8 +217,7 @@ class ShortsPlayerViewModel(application: android.app.Application) : AndroidViewM
     private suspend fun retryAfterNetworkChange() {
         if (_connectionAdvice.value == null || !_isActive.value) return
         KLog.i("ShortsPlayerVM", "Network changed while YouTube was refusing the connection; retrying")
-        com.sentup.android.data.YouTubeRepository.forgetConnectionVerdicts()
-        youtubeRepository.refreshVisitorDataAfterPlaybackFailure()
+        com.sentup.android.data.YouTubeRepository.forgetConnectionVerdicts(context)
         // Everything prefetched was resolved under the old address.
         invalidatePrefetchedQualities()
         if (_connectionAdvice.value != null && _isActive.value) retryCurrent()
@@ -295,7 +294,7 @@ class ShortsPlayerViewModel(application: android.app.Application) : AndroidViewM
     // playback could arrive second. Sharing the work is what makes the first
     // frame land at the speed of one resolve instead of two.
     private val resolveFlight =
-        com.sentup.android.service.DeferredSingleFlight<String, List<VideoQuality>>(viewModelScope)
+        com.sentup.android.service.DeferredSingleFlight<String, com.sentup.android.data.VideoStreamResult>(viewModelScope)
 
     // Main-thread owned. Obsolete requests must not sit ahead of the next swipe.
     private val prefetchJobs = mutableMapOf<String, Job>()
@@ -366,17 +365,20 @@ class ShortsPlayerViewModel(application: android.app.Application) : AndroidViewM
      * (a swipe) does not cancel the shared work - a blocking NewPipe fetch
      * cannot be stopped anyway - so the next surface to ask gets the answer.
      */
-    private suspend fun sharedQualities(videoId: String): List<VideoQuality> {
-        cachedQualities(videoId)?.let { return it }
+    private suspend fun sharedStreamResult(videoId: String): com.sentup.android.data.VideoStreamResult {
+        cachedQualities(videoId)?.let { return com.sentup.android.data.VideoStreamResult(it) }
         // Read the epoch before waiting: an invalidation that lands while this
         // resolve is in flight must still drop the result it was given.
         val epoch = qualitiesEpoch
-        val qualities = resolveFlight.getOrStart(videoId) {
-            resolvePlayableQualities(videoId)
+        val result = resolveFlight.getOrStart(videoId) {
+            resolvePlayableStreamResult(videoId)
         }.await()
-        cacheQualities(videoId, qualities, epoch)
-        return qualities
+        cacheQualities(videoId, result.qualities, epoch)
+        return result
     }
+
+    private suspend fun sharedQualities(videoId: String): List<VideoQuality> =
+        sharedStreamResult(videoId).qualities
 
     private fun cacheQualities(videoId: String, qualities: List<VideoQuality>, epoch: Int = qualitiesEpoch) {
         if (qualities.isEmpty()) return
@@ -785,8 +787,14 @@ class ShortsPlayerViewModel(application: android.app.Application) : AndroidViewM
 
     /** Re-attempt playback of the current Short after an error. */
     fun retryCurrent() {
+        val hadConnectionError = _connectionAdvice.value != null ||
+            _playbackError.value is com.sentup.android.data.StreamResolutionException
         rendererRetryCount = 0
         sourceRetryCount = 0
+        if (hadConnectionError) {
+            com.sentup.android.data.YouTubeRepository.forgetConnectionVerdicts(context)
+            invalidatePrefetchedQualities()
+        }
         // The cached URLs for this Short are what just failed, and a manual
         // retry is the user telling us the automatic recovery did not work.
         // playIndex would otherwise replay them straight out of the cache.
@@ -839,15 +847,15 @@ class ShortsPlayerViewModel(application: android.app.Application) : AndroidViewM
         _isBuffering.value = false
     }
 
-    private suspend fun resolvePlayableQualities(videoId: String): List<VideoQuality> {
+    private suspend fun resolvePlayableStreamResult(videoId: String): com.sentup.android.data.VideoStreamResult {
         val includeHdr = themePreferences.isPreferHdrEnabled() && hasHdrDisplay(context)
-        val qualities = youtubeRepository.getVideoStreamQualities(videoId, includeHdr)
-        return if (includeHdr) {
-            qualities
-        } else {
-            qualities.filterNot(VideoQuality::isHdr)
-        }
+        val result = youtubeRepository.getVideoStreamResult(videoId, includeHdr)
+        val filtered = if (includeHdr) result.qualities else result.qualities.filterNot(VideoQuality::isHdr)
+        return result.copy(qualities = filtered)
     }
+
+    private suspend fun resolvePlayableQualities(videoId: String): List<VideoQuality> =
+        resolvePlayableStreamResult(videoId).qualities
 
     /**
      * One-shot HDR-to-SDR recovery. Not for a 403: HDR and SDR are signed
@@ -1016,7 +1024,8 @@ class ShortsPlayerViewModel(application: android.app.Application) : AndroidViewM
                     delay(COLD_RESOLVE_DWELL_MS)
                 }
                 kotlinx.coroutines.withTimeout(15_000L) {
-                    val qualities = sharedQualities(item.videoId)
+                    val streamResult = sharedStreamResult(item.videoId)
+                    val qualities = streamResult.qualities
                     if (_currentIndex.value != index) return@withTimeout
                     // Live arrived in the reel feed: hand it to the video
                     // player, which has the vertical live layout and chat, and
@@ -1035,13 +1044,15 @@ class ShortsPlayerViewModel(application: android.app.Application) : AndroidViewM
                         loadQuality(pickDefaultQuality(qualities))
                         playWhenVisible()
                     } else {
-                        // No second NewPipe extraction: it repeats the failure
-                        // the resolver just had (see VideoPlayerViewModel).
-                        _playbackError.value = Exception("Unable to load this Short")
+                        _playbackError.value = com.sentup.android.data.StreamResolutionException(
+                            streamResult.failureReason ?: "Unable to load this Short",
+                            isBotCheck = streamResult.isBotChecked,
+                            isGeoBlocked = streamResult.isGeoBlocked,
+                        )
                     }
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                _playbackError.value = Exception("Connection timed out. Please check your internet.")
+                _playbackError.value = Exception("Connection timed out. Please check your internet.", e)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

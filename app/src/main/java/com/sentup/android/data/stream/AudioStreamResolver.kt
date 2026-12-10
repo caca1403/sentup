@@ -11,7 +11,11 @@ internal sealed interface AudioResolution {
     class Resolved(val url: String, val source: String) : AudioResolution
 
     /** Every path was tried and none gave a URL. */
-    data object Unresolved : AudioResolution
+    data class Unresolved(
+        val isGeoBlocked: Boolean = false,
+        val isBotChecked: Boolean = false,
+        val failureReason: String? = null,
+    ) : AudioResolution
 }
 
 /**
@@ -65,19 +69,26 @@ internal class AudioStreamResolver(
                 return@withContext resolved(it, "NewPipe fallback")
             }
 
-            val last = session.nativeFallback(
+            val last = session.nativeFallbackDetailed(
                 videoId,
                 botCheckedAlready = extracted.botChecked || direct.botChecked,
                 onResponse = { onResponse(videoId, it) },
-            )?.let { pickAudioLogged(videoId, it.streamingData, preference) }
-            if (last != null) return@withContext resolved(last.url, "InnerTube fallback")
+            )
+            val lastPick = last.answer?.let { pickAudioLogged(videoId, it.streamingData, preference) }
+            if (lastPick != null) return@withContext resolved(lastPick.url, "InnerTube fallback")
 
             KLog.e(
                 STREAM_TAG,
                 "Resolve FAIL videoId=$videoId all clients exhausted " +
                     "dt=${System.currentTimeMillis() - startMs}ms",
             )
-            AudioResolution.Unresolved
+            val geoBlocked = last.isGeoBlocked || direct.isGeoBlocked || extracted.geoBlocked
+            val botChecked = !geoBlocked && (last.botChecked || direct.botChecked || extracted.botChecked)
+            AudioResolution.Unresolved(
+                isGeoBlocked = geoBlocked,
+                isBotChecked = botChecked,
+                failureReason = last.failureReason ?: direct.failureReason ?: extracted.failureReason,
+            )
         }
 
     /**
@@ -98,14 +109,21 @@ internal class AudioStreamResolver(
                 return@withContext AudioResolution.Resolved(it, "NewPipe fallback")
             }
 
-            session.nativeFallback(
+            val last = session.nativeFallbackDetailed(
                 videoId,
                 botCheckedAlready = extracted.botChecked || direct.botChecked,
                 onResponse = { onResponse(videoId, it) },
-            )?.let { pickM4aUrl(it.streamingData, smallest) }
-                ?.takeIf { it.isNotBlank() }
-                ?.let { AudioResolution.Resolved(it, "InnerTube fallback") }
-                ?: AudioResolution.Unresolved
+            )
+            val lastUrl = last.answer?.let { pickM4aUrl(it.streamingData, smallest) }?.takeIf { it.isNotBlank() }
+            if (lastUrl != null) return@withContext AudioResolution.Resolved(lastUrl, "InnerTube fallback")
+
+            val geoBlocked = last.isGeoBlocked || direct.isGeoBlocked || extracted.geoBlocked
+            val botChecked = !geoBlocked && (last.botChecked || direct.botChecked || extracted.botChecked)
+            AudioResolution.Unresolved(
+                isGeoBlocked = geoBlocked,
+                isBotChecked = botChecked,
+                failureReason = last.failureReason ?: direct.failureReason ?: extracted.failureReason,
+            )
         }
 
     private fun pickAudioLogged(

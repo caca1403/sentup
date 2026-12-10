@@ -51,12 +51,14 @@ import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -101,16 +103,18 @@ import com.sentup.android.ui.theme.SentupRadii
  * Redesigned, user-friendly Explore Rules studio operating cleanly on the
  * exact [ExploreRules] model and engine.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun ModernExploreRulesSheet(
+fun ModernExploreRulesSheet(
     rules: ExploreRules,
     channels: List<LocalSubscription>,
     matchingVideoCount: Int,
     initialTab: Int = 0,
+    isOpenList: Boolean = false,
     onSearchChannels: suspend (String) -> List<LocalSubscription> = { emptyList() },
     onRulesChange: (ExploreRules) -> Unit,
     onResetRules: () -> Unit,
+    onSaveOpenList: (() -> Unit)? = null,
     onSaveAsList: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -177,7 +181,7 @@ internal fun ModernExploreRulesSheet(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Keşfet Kuralları Stüdyosu",
+                            text = "Klasör & Filtre Stüdyosu",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -473,9 +477,19 @@ internal fun ModernExploreRulesSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        val downStep = when {
+                                            rules.perShelfLimit > 50 -> 10
+                                            rules.perShelfLimit > 20 -> 5
+                                            else -> 2
+                                        }
+                                        val upStep = when {
+                                            rules.perShelfLimit >= 50 -> 10
+                                            rules.perShelfLimit >= 20 -> 5
+                                            else -> 2
+                                        }
                                         FilledTonalIconButton(
                                             onClick = {
-                                                onRulesChange(rules.withShelfLimit(rules.perShelfLimit - 2))
+                                                onRulesChange(rules.withShelfLimit(rules.perShelfLimit - downStep))
                                             },
                                             modifier = Modifier.size(34.dp)
                                         ) {
@@ -488,12 +502,26 @@ internal fun ModernExploreRulesSheet(
                                         )
                                         FilledTonalIconButton(
                                             onClick = {
-                                                onRulesChange(rules.withShelfLimit(rules.perShelfLimit + 2))
+                                                onRulesChange(rules.withShelfLimit(rules.perShelfLimit + upStep))
                                             },
                                             modifier = Modifier.size(34.dp)
                                         ) {
                                             Icon(Icons.Rounded.Add, contentDescription = "Artır", modifier = Modifier.size(16.dp))
                                         }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(12, 25, 50, 100, 200).forEach { preset ->
+                                        FilterChip(
+                                            selected = rules.perShelfLimit == preset,
+                                            onClick = { onRulesChange(rules.withShelfLimit(preset)) },
+                                            label = { Text(stringResource(R.string.explore_preset_video_count, preset)) }
+                                        )
                                     }
                                 }
                             }
@@ -523,10 +551,7 @@ internal fun ModernExploreRulesSheet(
                                         },
                                         trailingIcon = {
                                             if (isSearchingChannels) {
-                                                androidx.compose.material3.CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    strokeWidth = 2.dp
-                                                )
+                                                LoadingIndicator(modifier = Modifier.size(18.dp))
                                             } else if (channelQuery.isNotBlank()) {
                                                 IconButton(onClick = { channelQuery = ""; liveChannelResults = emptyList() }) {
                                                     Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -642,6 +667,8 @@ internal fun ModernExploreRulesSheet(
                                                         }
                                                     }
                                                     Column(modifier = Modifier.weight(1f)) {
+                                                        val isLiveExternal = liveChannelResults.any { it.channelId == ch.channelId } &&
+                                                            channels.none { it.channelId == ch.channelId }
                                                         Text(
                                                             text = ch.name,
                                                             style = MaterialTheme.typography.bodyMedium,
@@ -649,11 +676,20 @@ internal fun ModernExploreRulesSheet(
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
-                                                        ch.handle?.takeIf { it.isNotBlank() }?.let { handle ->
+                                                        val externalLabel = stringResource(R.string.explore_channel_external)
+                                                        val subLabel = listOfNotNull(
+                                                            ch.handle?.takeIf { it.isNotBlank() },
+                                                            if (isLiveExternal) externalLabel else null
+                                                        ).joinToString(" • ")
+                                                        if (subLabel.isNotBlank()) {
                                                             Text(
-                                                                text = handle,
+                                                                text = subLabel,
                                                                 style = MaterialTheme.typography.labelSmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                color = if (isLiveExternal) {
+                                                                    MaterialTheme.colorScheme.primary
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                                },
                                                                 maxLines = 1
                                                             )
                                                         }
@@ -730,13 +766,13 @@ internal fun ModernExploreRulesSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = onSaveAsList,
+                    onClick = if (isOpenList && onSaveOpenList != null) onSaveOpenList else onSaveAsList,
                     shape = RoundedCornerShape(SentupRadii.pill),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Liste Olarak Kaydet")
+                    Text(if (isOpenList && onSaveOpenList != null) "Değişiklikleri Kaydet" else "Klasör Olarak Kaydet")
                 }
                 Button(
                     onClick = onDismiss,

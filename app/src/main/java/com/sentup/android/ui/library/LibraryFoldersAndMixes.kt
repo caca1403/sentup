@@ -77,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
@@ -243,10 +244,10 @@ fun LibraryModeAndSearchHeader(
                 singleLine = true,
                 shape = RoundedCornerShape(SentupRadii.pill),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -267,11 +268,21 @@ fun LibraryModeAndSearchHeader(
                             LibraryFilterChip.YouTube -> R.string.lib_filter_youtube
                             LibraryFilterChip.Unplayed -> R.string.lib_filter_unplayed
                         }
-                        FilterChip(
-                            selected = activeFilter == chip,
+                        val selected = activeFilter == chip
+                        Surface(
                             onClick = { onFilterChange(chip) },
-                            label = { Text(stringResource(labelRes)) }
-                        )
+                            shape = RoundedCornerShape(SentupRadii.pill),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = stringResource(labelRes),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -287,7 +298,6 @@ fun LibraryDnaCard(
     dna: LibraryDnaStats,
     onSurpriseMe: () -> Unit,
     onOpenCleaner: (() -> Unit)? = null,
-    onOpenNeuralLab: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (dna.totalSongs == 0) return
@@ -349,15 +359,6 @@ fun LibraryDnaCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
             ) {
-                if (onOpenNeuralLab != null) {
-                    IconButton(onClick = onOpenNeuralLab) {
-                        Icon(
-                            imageVector = Icons.Rounded.Psychology,
-                            contentDescription = stringResource(R.string.lib_neural_lab_title),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
                 if (onOpenCleaner != null) {
                     IconButton(onClick = onOpenCleaner) {
                         Icon(

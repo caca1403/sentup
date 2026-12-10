@@ -72,7 +72,10 @@ internal fun parseLockupViewModel(lockupViewModel: JSONObject?): VideoItem? {
                  val firstRowIsStats = !firstRowIsByline && (
                      firstRowStats.uploadedDate.isNotBlank() ||
                          firstText.contains("view", ignoreCase = true) ||
-                         firstText.contains("watching", ignoreCase = true)
+                         firstText.contains("watching", ignoreCase = true) ||
+                         firstText.contains("görüntülenme", ignoreCase = true) ||
+                         firstText.contains("izlenme", ignoreCase = true) ||
+                         firstText.contains("izliyor", ignoreCase = true)
                      )
 
                  if (firstRowIsByline) {
@@ -248,7 +251,8 @@ internal fun parseLockupViewModel(lockupViewModel: JSONObject?): VideoItem? {
                              ?.optJSONObject("thumbnailBadgeViewModel") ?: continue
                          val badgeText = badge.optString("text")
                          if (badge.optString("badgeStyle").contains("LIVE") ||
-                             badgeText.equals("LIVE", ignoreCase = true)
+                             badgeText.equals("LIVE", ignoreCase = true) ||
+                             badgeText.equals("CANLI", ignoreCase = true)
                          ) {
                              hasLiveBadge = true
                          }
@@ -281,10 +285,27 @@ internal fun parseLockupViewModel(lockupViewModel: JSONObject?): VideoItem? {
              }
          }
 
+         val tapCommand = lockupViewModel.optJSONObject("rendererContext")
+             ?.optJSONObject("commandContext")
+             ?.optJSONObject("onTap")
+             ?.optJSONObject("innertubeCommand")
+         val isShort = tapCommand?.has("reelWatchEndpoint") == true ||
+             tapCommand?.optJSONObject("commandMetadata")
+                 ?.optJSONObject("webCommandMetadata")
+                 ?.optString("webPageType") == "WEB_PAGE_TYPE_SHORTS" ||
+             (overlays != null && (0 until overlays.length()).any { idx ->
+                 val ov = overlays.optJSONObject(idx) ?: return@any false
+                 ov.optJSONObject("thumbnailOverlayTimeStatusRenderer")
+                     ?.optString("style")
+                     ?.equals("SHORTS", ignoreCase = true) == true
+             })
+
          // Assume it's not live if we couldn't find duration (most videos have a duration)
-         val isLive = hasLiveBadge ||
+         val isLive = !isShort && (hasLiveBadge ||
                      durationText.contains("LIVE", ignoreCase = true) ||
-                     viewCount.contains("watching", ignoreCase = true)
+                     durationText.contains("CANLI", ignoreCase = true) ||
+                     viewCount.contains("watching", ignoreCase = true) ||
+                     viewCount.contains("izliyor", ignoreCase = true))
 
         return VideoItem(
             videoId = contentId,
@@ -300,7 +321,8 @@ internal fun parseLockupViewModel(lockupViewModel: JSONObject?): VideoItem? {
             dismissal = parseDismissalTokens(metadata),
             collaborators = collaborators,
             watchedProgress = parseVideoWatchProgress(lockupViewModel),
-            watchProgressUpdatedAtMs = System.currentTimeMillis()
+            watchProgressUpdatedAtMs = System.currentTimeMillis(),
+            isShort = isShort
         )
     } catch (e: Exception) {
         return null

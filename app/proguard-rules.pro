@@ -59,3 +59,6 @@
 # implementation and worker reachable.
 -keep class * extends androidx.room.RoomDatabase { <init>(...); }
 -keep class * extends androidx.work.ListenableWorker { <init>(...); }
+
+# ONNX Runtime Android JNI classes for on-device zero-shot NLI mood inference.
+-keep class ai.onnxruntime.** { *; }

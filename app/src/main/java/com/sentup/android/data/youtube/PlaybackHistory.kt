@@ -77,13 +77,14 @@ internal class PlaybackHistory(
             // the player's signatureTimestamp: without one, every video answers
             // "Video unavailable" with no playbackTracking (October 2026).
             fun postPlayer(signatureTimestamp: Int): String? {
+                val clientJson = JSONObject()
+                    .put("clientName", clientName)
+                    .put("clientVersion", clientVersion)
+                    .put("hl", "en")
+                    .apply { http.effectiveGl()?.let { put("gl", it) } }
+                    .put("visitorData", visitorData)
                 val jsonBody = JSONObject()
-                    .put("context", JSONObject().put("client", JSONObject()
-                        .put("clientName", clientName)
-                        .put("clientVersion", clientVersion)
-                        .put("hl", "en")
-                        .put("gl", http.contentRegion())
-                        .put("visitorData", visitorData)))
+                    .put("context", JSONObject().put("client", clientJson))
                     .put("videoId", videoId)
                     .put("cpn", cpn)
                     .put("playbackContext", JSONObject().put("contentPlaybackContext",

@@ -717,8 +717,7 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
     private suspend fun retryAfterNetworkChange() {
         if (_connectionAdvice.value == null) return
         KLog.i("VideoPlayerVM", "Network changed while YouTube was refusing the connection; retrying")
-        YouTubeRepository.forgetConnectionVerdicts()
-        youtubeRepository.refreshVisitorDataAfterPlaybackFailure()
+        YouTubeRepository.forgetConnectionVerdicts(context)
         // The user may have moved on or retried while the remint ran.
         if (_connectionAdvice.value != null) retryPlayback()
     }
@@ -1784,6 +1783,8 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
      * to re-running the whole load when there is no player to reload into.
      */
     fun retryPlayback() {
+        val hadConnectionError = _connectionAdvice.value != null ||
+            _playbackError.value is com.sentup.android.data.StreamResolutionException
         rendererRetryCount = 0
         sourceRetryCount = 0
         _playbackError.value = null
@@ -1791,6 +1792,9 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
         if (_isLocalPlayback.value) {
             startVideo(video, forceRestart = true)
             return
+        }
+        if (hadConnectionError) {
+            YouTubeRepository.forgetConnectionVerdicts(context)
         }
         if (_exoPlayer == null) {
             // startVideo, not playVideo: retrying the video that failed is not
@@ -1804,8 +1808,13 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
         _isLoading.value = true
         sourceRecoveryJob?.cancel()
         sourceRecoveryJob = viewModelScope.launch {
-            if (!reresolveAndReload(video)) {
-                _playbackError.value = Exception("Unable to load video stream")
+            val result = reresolveAndReloadDetailed(video)
+            if (!result.recovered) {
+                _playbackError.value = com.sentup.android.data.StreamResolutionException(
+                    result.failureReason ?: "Unable to load video stream",
+                    isBotCheck = result.isBotChecked,
+                    isGeoBlocked = result.isGeoBlocked,
+                )
                 _isLoading.value = false
             }
         }
@@ -1858,12 +1867,25 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
      * surface an error; true also covers "the user moved on mid-flight", where
      * there is nothing left to recover.
      */
+    private data class ReloadOutcome(
+        val recovered: Boolean,
+        val failureReason: String? = null,
+        val isGeoBlocked: Boolean = false,
+        val isBotChecked: Boolean = false,
+    )
+
     private suspend fun reresolveAndReload(
         video: VideoItem,
         playWhenReady: Boolean = true,
         seekToMs: Long? = null
-    ): Boolean {
-        if (_exoPlayer == null) return false
+    ): Boolean = reresolveAndReloadDetailed(video, playWhenReady, seekToMs).recovered
+
+    private suspend fun reresolveAndReloadDetailed(
+        video: VideoItem,
+        playWhenReady: Boolean = true,
+        seekToMs: Long? = null
+    ): ReloadOutcome {
+        if (_exoPlayer == null) return ReloadOutcome(false)
         youtubeRepository.invalidateVideoStreamResult(video.videoId)
         val streamResult = try {
             resolvePlayableStreamResult(video.videoId)
@@ -1874,14 +1896,21 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
             throw e
         } catch (e: Exception) {
             KLog.w("VideoPlayerVM", "Re-resolve failed for ${video.videoId}", e)
-            VideoStreamResult(emptyList())
+            VideoStreamResult(emptyList(), failureReason = e.message)
         }
         val qualities = streamResult.qualities
         if (_currentVideo.value?.videoId != video.videoId) {
             _isLoading.value = false
-            return true
+            return ReloadOutcome(true)
         }
-        if (qualities.isEmpty()) return false
+        if (qualities.isEmpty()) {
+            return ReloadOutcome(
+                recovered = false,
+                failureReason = streamResult.failureReason,
+                isGeoBlocked = streamResult.isGeoBlocked,
+                isBotChecked = streamResult.isBotChecked,
+            )
+        }
 
         _availableQualities.value = qualities
         // The re-signed URLs replace the old ones; a chosen dub is kept by id,
@@ -1893,7 +1922,7 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
             .firstOrNull { it.resolution == previousLabel }
             ?: pickDefaultQuality(qualities)
 
-        val player = _exoPlayer ?: return false
+        val player = _exoPlayer ?: return ReloadOutcome(false)
         val position = seekToMs ?: player.currentPosition
 
         // Remove any existing quality change listener to prevent leaks
@@ -1917,7 +1946,7 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
 
         _playbackError.value = null
         _isLoading.value = false
-        return true
+        return ReloadOutcome(true)
     }
 
     /**
@@ -3047,13 +3076,11 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
                         loadQuality(chosen)
                         seekAndResumeAfterLoad(effectiveResumePositionMs, resumePaused)
                     } else {
-                        // No second extraction here. The old "legacy stream URL"
-                        // fallback ran a whole NewPipe fetchPage (about seven
-                        // requests) again straight after the resolver above had
-                        // failed, so it failed the same way - and it could not
-                        // add anything when extraction succeeded, because every
-                        // muxed URL it picked from is already in that ladder.
-                        _playbackError.value = Exception("Unable to load video stream")
+                        _playbackError.value = com.sentup.android.data.StreamResolutionException(
+                            streamResult.failureReason ?: "Unable to load video stream",
+                            isBotCheck = streamResult.isBotChecked,
+                            isGeoBlocked = streamResult.isGeoBlocked,
+                        )
                         _isLoading.value = false
                     }
                 }

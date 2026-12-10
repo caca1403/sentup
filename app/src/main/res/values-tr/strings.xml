@@ -1752,6 +1752,7 @@
     <string name="searching_albums">Albümler aranıyor...</string>
     <string name="searching_playlists">Listeler aranıyor...</string>
     <string name="searching_videos">Videolar aranıyor...</string>
+    <string name="searching_shorts">Shorts aranıyor...</string>
     <string name="topic_gaming">Oyun</string>
     <string name="topic_music">Müzik</string>
     <string name="topic_news">Haberler</string>
@@ -1805,6 +1806,8 @@
     <string name="cat_albums">Albümler</string>
     <string name="cat_playlists">Listeler</string>
     <string name="cat_videos">Videolar</string>
+    <string name="cat_shorts">Shorts</string>
+    <string name="search_shorts_shelf">Shorts</string>
     <string name="cat_channels">Kanallar</string>
     <string name="link_detected">YouTube bağlantısı algılandı</string>
     <string name="link_ready_to_play">Çalmaya hazır</string>
@@ -2830,4 +2833,11 @@
     <string name="pl_filter_no_matches">Bu filtrelere uyan klasör veya liste yok.</string>
     <string name="pl_view_grid">Izgara görünümü</string>
     <string name="pl_view_list">Liste görünümü</string>
+    <string name="explore_load_more">Daha fazla video yükle</string>
+    <string name="explore_loading_more">Daha fazla video yükleniyor...</string>
+    <string name="explore_all_loaded">Tüm eşleşen videolar yüklendi</string>
+    <string name="explore_preset_video_count">%d video</string>
+    <string name="explore_channel_external">Harici</string>
+    <string name="subs_folder_external_banner">Bu klasörde abone olmadığın %d harici kanal var.</string>
+    <string name="subs_folder_open_in_explore">Keşfet\'te aç</string>
 </resources>

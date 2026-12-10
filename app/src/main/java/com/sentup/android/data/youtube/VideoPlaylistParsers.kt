@@ -50,8 +50,14 @@ private fun parsePlaylistVideoRenderer(renderer: JSONObject): VideoItem? {
 
     val info = getRunText(renderer.optJSONObject("videoInfo")).orEmpty()
     val infoParts = info.split("•").map { it.trim() }.filter { it.isNotBlank() }
-    val viewCount = infoParts.firstOrNull { it.contains("view", ignoreCase = true) } ?: ""
-    val uploadedDate = infoParts.firstOrNull { !it.contains("view", ignoreCase = true) }
+    val isViewPart: (String) -> Boolean = { part ->
+        part.contains("view", ignoreCase = true) ||
+            part.contains("görüntülenme", ignoreCase = true) ||
+            part.contains("izlenme", ignoreCase = true) ||
+            part.contains("izliyor", ignoreCase = true)
+    }
+    val viewCount = infoParts.firstOrNull(isViewPart) ?: ""
+    val uploadedDate = infoParts.firstOrNull { !isViewPart(it) }
 
     val thumbs = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
     val thumbnailUrl = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url")

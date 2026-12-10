@@ -550,11 +550,6 @@ fun HomeScreen(
     val subscriptionsScrollState = rememberLazyListState()
     val musicLibraryScrollState = rememberLazyListState()
     val videoLibraryScrollState = rememberLazyListState()
-    // Explore's own list, for the same reason the others have one: anything
-    // remembered inside the tab's own composition is discarded once the
-    // transition settles, so leaving Explore halfway down and coming back
-    // would land at the top.
-    val exploreScrollState = rememberLazyListState()
     val shortsGridState = rememberLazyGridState()
 
     // Which of the above the visible tab is currently driving.
@@ -563,7 +558,7 @@ fun HomeScreen(
         1 -> if (videoMode) videoSearchScrollState else musicSearchScrollState
         2 -> if (videoMode) subscriptionsScrollState else musicLibraryScrollState
         VideoHomeDestination.LIBRARY.tabId -> videoLibraryScrollState
-        else -> exploreScrollState
+        else -> subscriptionsScrollState
     }
 
     // Lives outside the mode-swapped content so the thumb keeps animating
@@ -1521,6 +1516,7 @@ fun HomeScreen(
                             // Navigate to video player screen
                             onNavigateToVideoPlayer(video)
                         },
+                        onOpenShorts = onOpenShorts,
                         onPlayVideoQueue = onPlayVideoQueue,
                         onEnqueueVideo = onEnqueueVideo,
                         onProfileClick = onProfileClick,
@@ -1704,54 +1700,6 @@ fun HomeScreen(
                             )
                         }
                     }
-                    4 -> if (videoMode) {
-                        // Explore: shelves built from the feeds this device
-                        // already has, arranged by rules the user writes.
-                        //
-                        // **No localOnly gate.** [judgement] Local Only exists
-                        // to keep YouTube off the device, and every source an
-                        // Explore list can read is local by then - the cached
-                        // subscriptions feed, this device's watch history, this
-                        // device's playlists. A notice saying "there is no
-                        // YouTube here" over a screen assembled entirely from
-                        // local data would be the switch misreporting itself.
-                        // Explore's card long-press opens the shared options
-                        // sheet rather than enqueueing straight away, like the
-                        // other five surfaces. The screen offers one callback
-                        // channel (onEnqueueVideo) and uses it only as the
-                        // cards' long-press handler, so the sheet is hosted
-                        // here and the channel is routed to it.
-                        var exploreOptionsVideo by remember {
-                            mutableStateOf<com.sentup.android.data.VideoItem?>(null)
-                        }
-                        com.sentup.android.ui.explore.ExploreContent(
-                            onVideoClick = { video -> onNavigateToVideoPlayer(video) },
-                            onOpenChannel = onOpenChannel,
-                            contentPadding = listContentPadding,
-                            onEnqueueVideo = { video, _ -> exploreOptionsVideo = video },
-                            onPlayShelf = onPlayVideoQueue?.let { playQueue ->
-                                { videos: List<com.sentup.android.data.VideoItem>, title: String ->
-                                    playQueue(
-                                        com.sentup.android.data.VideoQueue(
-                                            videos = videos,
-                                            index = 0,
-                                            title = title
-                                        )
-                                    )
-                                }
-                            },
-                            listState = exploreScrollState
-                        )
-                        exploreOptionsVideo?.let { video ->
-                            com.sentup.android.ui.video.VideoOptionsSheetHost(
-                                video = video,
-                                viewModel = viewModel,
-                                onDismiss = { exploreOptionsVideo = null },
-                                onEnqueue = { playNext -> onEnqueueVideo?.invoke(video, playNext) },
-                                onOpenChannel = onOpenChannel
-                            )
-                        }
-                    }
                     5 -> if (videoMode) {
                         // Shorts: choosing the tab opens the swipe feed itself,
                         // the way tapping the Shorts button does elsewhere. When
@@ -1913,11 +1861,6 @@ fun HomeScreen(
                         destination.tabId,
                         stringResource(R.string.tab_library),
                         Pair(Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary)
-                    )
-                    VideoHomeDestination.EXPLORE -> Triple(
-                        destination.tabId,
-                        stringResource(R.string.tab_explore),
-                        Pair(Icons.Rounded.AutoAwesome, Icons.Rounded.AutoAwesome)
                     )
                     VideoHomeDestination.SHORTS -> Triple(
                         destination.tabId,
@@ -2733,6 +2676,7 @@ fun SearchContent(
     onShuffleQueue: (List<Song>) -> Unit = { songs -> onPlayQueue(songs, null) },
     onPlayRadio: (Song) -> Unit = { song -> onPlayQueue(listOf(song), song) },
     onVideoClick: (VideoItem) -> Unit = {},
+    onOpenShorts: (List<com.sentup.android.data.ShortsItem>, Int) -> Unit,
     /**
      * Play a playlist found through search as a queue. Null falls back to
      * [onVideoClick], which plays the tapped video alone.
@@ -2760,6 +2704,7 @@ fun SearchContent(
 ) {
     var viewedPlaylist by remember { mutableStateOf<com.sentup.android.data.PlaylistDisplayItem?>(null) }
     var viewedArtist by remember { mutableStateOf<com.sentup.android.data.ArtistItem?>(null) }
+    var artistBackStack by remember { mutableStateOf<List<com.sentup.android.data.ArtistItem>>(emptyList()) }
     var viewedVideoPlaylist by remember { mutableStateOf<com.sentup.android.data.VideoPlaylist?>(null) }
 
     val currentScreen = when {
@@ -2782,10 +2727,14 @@ fun SearchContent(
             when {
                 viewedVideoPlaylist != null -> viewedVideoPlaylist = null
                 viewedPlaylist != null -> viewedPlaylist = null
+                artistBackStack.isNotEmpty() -> {
+                    viewedArtist = artistBackStack.last()
+                    artistBackStack = artistBackStack.dropLast(1)
+                }
                 viewedArtist != null -> viewedArtist = null
             }
         },
-        previewable = listOfNotNull(viewedVideoPlaylist, viewedPlaylist, viewedArtist).size == 1,
+        previewable = listOfNotNull(viewedVideoPlaylist, viewedPlaylist, viewedArtist).size == 1 && artistBackStack.isEmpty(),
         background = {
             com.sentup.android.ui.search.SearchScreen(
                 songs = songs,
@@ -2793,7 +2742,11 @@ fun SearchContent(
                 onPlayQueue = onPlayQueue,
                 onPlayRadio = onPlayRadio,
                 onVideoClick = onVideoClick,
-                onArtistClick = { artistItem -> viewedArtist = artistItem },
+                onOpenShorts = onOpenShorts,
+                onArtistClick = { artistItem ->
+                    artistBackStack = emptyList()
+                    viewedArtist = artistItem
+                },
                 onAlbumClick = { albumItem -> viewedPlaylist = albumItem },
                 onPlaylistClick = { playlistItem -> viewedPlaylist = playlistItem },
                 onVideoPlaylistClick = { videoPlaylist ->
@@ -2851,7 +2804,14 @@ fun SearchContent(
                         artistName = artistItem.name,
                         artistId = artistItem.id,
                         songs = emptyList(), // We let the screen fetch songs via viewModel
-                        onBack = { viewedArtist = null },
+                        onBack = {
+                            if (artistBackStack.isNotEmpty()) {
+                                viewedArtist = artistBackStack.last()
+                                artistBackStack = artistBackStack.dropLast(1)
+                            } else {
+                                viewedArtist = null
+                            }
+                        },
                         onPlayQueue = onPlayQueue,
                         onShuffleQueue = onShuffleQueue,
                         onSongClick = onSongClick,
@@ -2863,9 +2823,9 @@ fun SearchContent(
                         viewModel = viewModel,
                         onSongLongPress = onSongLongPress,
                         onOpenChannel = onOpenChannel,
-                        // Another artist replaces this one in place, as in the
-                        // Library; a playlist stacks over it and pops back here.
+                        // Push current artist so backing out returns to it step by step.
                         onOpenArtist = { name, id ->
+                            artistBackStack = artistBackStack + artistItem
                             viewedArtist = com.sentup.android.data.ArtistItem(id = id, name = name)
                         },
                         onOpenPlaylist = { playlistItem -> viewedPlaylist = playlistItem }

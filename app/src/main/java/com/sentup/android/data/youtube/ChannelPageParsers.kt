@@ -361,7 +361,10 @@ private fun stitchChannelIdentity(item: VideoItem, header: ChannelHeader?): Vide
     // metadata row as the channel name, and on a channel page that row is
     // "N views - date" instead.
     val misreadAsChannel = item.channelName.contains("view", ignoreCase = true) ||
-        item.channelName.contains("watching", ignoreCase = true)
+        item.channelName.contains("watching", ignoreCase = true) ||
+        item.channelName.contains("görüntülenme", ignoreCase = true) ||
+        item.channelName.contains("izlenme", ignoreCase = true) ||
+        item.channelName.contains("izliyor", ignoreCase = true)
     return item.copy(
         channelName = header.name,
         channelId = header.channelId,

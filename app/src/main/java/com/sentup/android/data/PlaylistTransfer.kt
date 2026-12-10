@@ -55,7 +55,7 @@ object PlaylistTransfer {
         if (SubscriptionTransfer.looksLikeZip(header)) {
             return sourceFile.inputStream().use { input ->
                 if (SubscriptionTransfer.unpackDatabase(input, scratchFile)) {
-                    try { parseDatabase(scratchFile) } finally { scratchFile.delete() }
+                    try { parseDatabase(scratchFile) } finally { SubscriptionTransfer.deleteDatabaseFiles(scratchFile) }
                 } else PlaylistImportFile()
             }
         }

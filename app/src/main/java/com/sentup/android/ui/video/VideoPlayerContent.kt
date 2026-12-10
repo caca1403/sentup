@@ -573,7 +573,6 @@ fun VideoPlayerContent(
     // a picker sheet stacked over the settings sheet is the nesting the
     // comments and queue sheets already avoid by the same hand-off.
     var showSleepTimerSheet by remember { mutableStateOf(false) }
-    var showVideoQaSheet by remember { mutableStateOf(false) }
     var showPowerToolsSheet by remember { mutableStateOf(false) }
     var focusModeEnabled by remember { mutableStateOf(false) }
     var abLoopStartMs by remember(currentVideo?.videoId) { mutableStateOf<Long?>(null) }
@@ -1448,17 +1447,6 @@ fun VideoPlayerContent(
         )
     }
 
-    if (showVideoQaSheet) {
-        VideoQaSheet(
-            title = video?.title.orEmpty(),
-            description = video?.description,
-            chapters = chapters,
-            cues = captionCues,
-            onSeekToMs = { viewModel.seekTo(it) },
-            onDismiss = { showVideoQaSheet = false }
-        )
-    }
-
     if (showPowerToolsSheet) {
         VideoPowerToolsSheet(
             videoId = currentVideo?.videoId.orEmpty(),
@@ -1467,8 +1455,6 @@ fun VideoPlayerContent(
             durationMs = duration,
             playbackSpeed = playbackSpeed,
             focusModeEnabled = focusModeEnabled,
-            subtitles = captionCues,
-            chapters = chapters,
             abLoopStartMs = abLoopStartMs,
             abLoopEndMs = abLoopEndMs,
             onSetAbLoopStart = { abLoopStartMs = it },
@@ -1553,10 +1539,6 @@ fun VideoPlayerContent(
             onSleepTimerClick = {
                 showPlaybackSettings = false
                 showSleepTimerSheet = true
-            },
-            onAskVideoClick = {
-                showPlaybackSettings = false
-                showVideoQaSheet = true
             },
             abLoopActive = abLoopStartMs != null && abLoopEndMs != null,
             onPowerToolsClick = {
@@ -1759,7 +1741,6 @@ private fun PlayerSettingsSections(
     sleepTimerEndsAt: Long?,
     sleepTimerEndOfVideo: Boolean,
     onSleepTimerClick: () -> Unit,
-    onAskVideoClick: (() -> Unit)? = null,
     abLoopActive: Boolean = false,
     onPowerToolsClick: (() -> Unit)? = null,
     showPip: Boolean,
@@ -2106,15 +2087,6 @@ private fun PlayerSettingsSections(
                     selected = sleepTimerActive,
                     modifier = modifier,
                     onClick = onSleepTimerClick
-                )
-            }
-            if (onAskVideoClick != null) add { modifier ->
-                com.sentup.android.ui.player.OptionTile(
-                    icon = Icons.Rounded.QuestionAnswer,
-                    label = stringResource(R.string.vp_ask_video),
-                    selected = false,
-                    modifier = modifier,
-                    onClick = onAskVideoClick
                 )
             }
             if (onPowerToolsClick != null) add { modifier ->

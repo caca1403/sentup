@@ -326,6 +326,7 @@ class LocalSubscriptionsRepository(context: Context) {
                 sharedSubscriptions?.value = repo.loadSubscriptions()
                 sharedGroups?.value = repo.loadGroups()
             }
+            ExploreListsRepository.migrateLegacySubscriptionGroupsIfNeeded(context)
         }
 
         /** Give [toProfileId] a copy of [fromProfileId]'s subscriptions and groups, where it has none. */

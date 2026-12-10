@@ -198,4 +198,10 @@ class SponsorBlockTest {
         // And it is genuinely derived from the id, not a constant.
         assertTrue(prefix != SponsorBlockRepository.hashPrefix("someOtherId"))
     }
+
+    @Test
+    fun userAgentsArePureAsciiForOkHttpHeaders() {
+        assertTrue(SponsorBlockRepository.USER_AGENT.all { it.code in 32..126 })
+        assertTrue(ReturnDislikeRepository.USER_AGENT.all { it.code in 32..126 })
+    }
 }

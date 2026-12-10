@@ -124,8 +124,11 @@ import com.sentup.android.data.ArtistItem
 import com.sentup.android.data.isMissingChannelName
 import com.sentup.android.data.isUnknownArtist
 import com.sentup.android.data.isUnknownTitle
+import com.sentup.android.data.googleImageAtSize
 import com.sentup.android.data.PlaylistDisplayItem
+import com.sentup.android.data.ShortsItem
 import com.sentup.android.data.Song
+import com.sentup.android.data.ThemePreferences
 import com.sentup.android.data.VideoItem
 import com.sentup.android.data.VideoPlaylist
 import com.sentup.android.data.VideoSearchDateFilter
@@ -133,9 +136,12 @@ import com.sentup.android.data.VideoSearchSort
 import com.sentup.android.data.YouTubeLinkParser
 import com.sentup.android.ui.components.displaySubtitle
 import com.sentup.android.ui.components.hasReleaseMetadata
+import com.sentup.android.ui.components.onScrimLabelColor
 import com.sentup.android.ui.components.queueRowKeys
+import com.sentup.android.ui.components.ThumbnailBadge
 import com.sentup.android.ui.components.VideoThumbnailBadge
 import com.sentup.android.ui.home.HomeViewModel
+import com.sentup.android.ui.theme.windowDpSize
 import com.sentup.android.ui.theme.SentupChevron
 import com.sentup.android.ui.theme.SentupDivider
 import com.sentup.android.ui.theme.SentupGroup
@@ -183,6 +189,7 @@ fun SearchScreen(
      */
     onPlayRadio: (Song) -> Unit = { song -> onPlayQueue(listOf(song), song) },
     onVideoClick: (VideoItem) -> Unit = {},
+    onOpenShorts: (List<ShortsItem>, Int) -> Unit,
     onArtistClick: (ArtistItem) -> Unit = {},
     onAlbumClick: (PlaylistDisplayItem) -> Unit = {},
     onPlaylistClick: (PlaylistDisplayItem) -> Unit = {},
@@ -222,11 +229,14 @@ fun SearchScreen(
     // an exhausted result set stops firing requests forever.
     var songResultsExhausted by remember { mutableStateOf(false) }
     var videoResultsExhausted by remember { mutableStateOf(false) }
+    var shortsResultsExhausted by remember { mutableStateOf(false) }
     var youtubeResults by remember { mutableStateOf<List<Song>>(emptyList()) }
     // Music mode's Videos tab: ordinary YouTube uploads (remixes, covers, fan
     // edits) that YouTube Music does not list, played as songs.
     var videoSongResults by remember { mutableStateOf<List<Song>>(emptyList()) }
     var videoResults by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var videoShortResults by remember { mutableStateOf<List<ShortsItem>>(emptyList()) }
+    var shortsOnlyResults by remember { mutableStateOf<List<ShortsItem>>(emptyList()) }
     val searchListLayout = com.sentup.android.ui.video.LocalVideoListLayout.current
     var videoPlaylistResults by remember { mutableStateOf<List<VideoPlaylist>>(emptyList()) }
     var channelResults by remember {
@@ -252,6 +262,27 @@ fun SearchScreen(
     val searchContext = LocalContext.current
     val searchThemePreferences = remember(searchContext) {
         com.sentup.android.data.ThemePreferences(searchContext)
+    }
+    val shortsHardBlocked by searchThemePreferences.shortsHardBlock.collectAsState()
+    val visibleVideoCategories = remember(shortsHardBlocked) {
+        if (shortsHardBlocked) {
+            VideoSearchCategory.entries.filterNot { it == VideoSearchCategory.SHORTS }
+        } else {
+            VideoSearchCategory.entries
+        }
+    }
+    LaunchedEffect(shortsHardBlocked) {
+        if (shortsHardBlocked && selectedVideoCategory == VideoSearchCategory.SHORTS) {
+            selectedVideoCategory = VideoSearchCategory.VIDEOS
+        }
+    }
+    LaunchedEffect(selectedVideoCategory) {
+        if (selectedVideoCategory == VideoSearchCategory.SHORTS &&
+            selectedSort != VideoSearchSort.RELEVANCE &&
+            selectedSort != VideoSearchSort.UPLOAD_DATE
+        ) {
+            selectedSort = VideoSearchSort.RELEVANCE
+        }
     }
     val showRecentSearches by searchThemePreferences.showRecentSearches.collectAsState()
     var isSearchFocused by remember { mutableStateOf(false) }
@@ -309,7 +340,16 @@ fun SearchScreen(
     // Search YouTube/Videos/Artists/Albums/Playlists when query changes.
     // Local-only mode never fetches: the local library filter below is
     // the entire search experience.
-    LaunchedEffect(query, videoMode, selectedCategory, selectedVideoCategory, selectedDateFilter, selectedSort) {
+    LaunchedEffect(query, videoMode, selectedCategory, selectedVideoCategory, selectedDateFilter, selectedSort, shortsHardBlocked) {
+        val effectiveSort = if (
+            videoMode && selectedVideoCategory == VideoSearchCategory.SHORTS &&
+            selectedSort != VideoSearchSort.RELEVANCE &&
+            selectedSort != VideoSearchSort.UPLOAD_DATE
+        ) {
+            VideoSearchSort.RELEVANCE
+        } else {
+            selectedSort
+        }
         if (parsedLink != null) {
             // A pasted link is resolved by its own effect below; make sure no
             // stale text-search results linger behind the link result card.
@@ -317,6 +357,8 @@ fun SearchScreen(
             youtubeResults = emptyList()
             videoSongResults = emptyList()
             videoResults = emptyList()
+            videoShortResults = emptyList()
+            shortsOnlyResults = emptyList()
             videoPlaylistResults = emptyList()
             channelResults = emptyList()
             artistResults = emptyList()
@@ -325,12 +367,6 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         if (query.length >= 2 && !localOnly) {
-            // A category switch is not typing. The debounce exists to stop a
-            // request per keystroke, and it was also being paid every time
-            // somebody tapped between Songs and Artists - half a second of
-            // nothing before a search that, below, usually needs no network at
-            // all. The spinner is skipped on the same condition, because a
-            // result already in memory would show one for a single frame.
             val cached = viewModel.hasCachedSearch(
                 query = query,
                 videoMode = videoMode,
@@ -340,7 +376,7 @@ fun SearchScreen(
                     selectedCategory.name
                 },
                 dateFilter = selectedDateFilter,
-                sort = selectedSort
+                sort = effectiveSort
             )
             if (!cached) {
                 isLoading = true
@@ -351,6 +387,8 @@ fun SearchScreen(
             youtubeResults = emptyList()
             videoSongResults = emptyList()
             videoResults = emptyList()
+            videoShortResults = emptyList()
+            shortsOnlyResults = emptyList()
             videoPlaylistResults = emptyList()
             channelResults = emptyList()
             artistResults = emptyList()
@@ -360,10 +398,22 @@ fun SearchScreen(
             // so the exhausted flags have to come off with it.
             songResultsExhausted = false
             videoResultsExhausted = false
+            shortsResultsExhausted = false
 
             if (videoMode) {
                 when (selectedVideoCategory) {
-                    VideoSearchCategory.VIDEOS -> videoResults = viewModel.searchVideos(query, selectedDateFilter, selectedSort)
+                    VideoSearchCategory.VIDEOS -> {
+                        val (videos, shorts) = viewModel.searchVideosPage(query, selectedDateFilter, selectedSort)
+                        videoResults = videos
+                        videoShortResults = if (shortsHardBlocked) emptyList() else shorts
+                    }
+                    VideoSearchCategory.SHORTS -> {
+                        shortsOnlyResults = if (shortsHardBlocked) {
+                            emptyList()
+                        } else {
+                            viewModel.searchShorts(query, selectedDateFilter, effectiveSort)
+                        }
+                    }
                     VideoSearchCategory.PLAYLISTS -> videoPlaylistResults = viewModel.searchVideoPlaylists(query)
                     VideoSearchCategory.CHANNELS -> channelResults = viewModel.searchChannels(query)
                 }
@@ -382,6 +432,8 @@ fun SearchScreen(
             youtubeResults = emptyList()
             videoSongResults = emptyList()
             videoResults = emptyList()
+            videoShortResults = emptyList()
+            shortsOnlyResults = emptyList()
             videoPlaylistResults = emptyList()
             channelResults = emptyList()
             artistResults = emptyList()
@@ -395,29 +447,53 @@ fun SearchScreen(
     // immediately pulls the next one, instead of stalling until the user
     // nudges the list.
     LaunchedEffect(
-        isNearListEnd, isLoading, youtubeResults.size, videoResults.size, videoSongResults.size,
-        query, videoMode, selectedCategory, selectedVideoCategory, selectedDateFilter, selectedSort
+        isNearListEnd, isLoading, youtubeResults.size, videoResults.size, videoShortResults.size,
+        shortsOnlyResults.size, videoSongResults.size,
+        query, videoMode, selectedCategory, selectedVideoCategory, selectedDateFilter, selectedSort, shortsHardBlocked
     ) {
         if (!isNearListEnd || isLoading || isLoadingMore) return@LaunchedEffect
         if (localOnly || parsedLink != null || query.length < 2) return@LaunchedEffect
 
         val loadingVideos = videoMode && selectedVideoCategory == VideoSearchCategory.VIDEOS
+        val loadingShorts = videoMode && selectedVideoCategory == VideoSearchCategory.SHORTS && !shortsHardBlocked
         val loadingSongs = !videoMode && selectedCategory == SearchCategory.SONGS
         val loadingVideoSongs = !videoMode && selectedCategory == SearchCategory.VIDEOS
+        val effectiveSort = if (
+            selectedVideoCategory == VideoSearchCategory.SHORTS &&
+            selectedSort != VideoSearchSort.RELEVANCE &&
+            selectedSort != VideoSearchSort.UPLOAD_DATE
+        ) {
+            VideoSearchSort.RELEVANCE
+        } else {
+            selectedSort
+        }
         try {
             when {
-                loadingVideos && videoResults.isNotEmpty() && !videoResultsExhausted -> {
+                loadingVideos && (videoResults.isNotEmpty() || videoShortResults.isNotEmpty()) && !videoResultsExhausted -> {
                     isLoadingMore = true
-                    val more = viewModel.loadMoreVideoResults(query, selectedDateFilter, selectedSort)
-                    if (more.isEmpty()) {
-                        videoResultsExhausted = true
+                    val (moreVideos, moreShorts) = viewModel.loadMoreVideoPage(query, selectedDateFilter, selectedSort)
+                    val mergedVideos = (videoResults + moreVideos).distinctBy { it.videoId }
+                    val mergedShorts = if (shortsHardBlocked) {
+                        emptyList()
                     } else {
-                        // Adjacent pages can overlap; never show a video twice
-                        val merged = (videoResults + more).distinctBy { it.videoId }
-                        // Nothing new survived de-duplication, so the feed is
-                        // repeating itself - treat that as the end.
-                        if (merged.size == videoResults.size) videoResultsExhausted = true
-                        videoResults = merged
+                        (videoShortResults + moreShorts).distinctBy { it.videoId }
+                    }
+                    val grew = mergedVideos.size > videoResults.size || mergedShorts.size > videoShortResults.size
+                    if ((moreVideos.isEmpty() && moreShorts.isEmpty()) || !grew) {
+                        videoResultsExhausted = true
+                    }
+                    videoResults = mergedVideos
+                    videoShortResults = mergedShorts
+                }
+                loadingShorts && shortsOnlyResults.isNotEmpty() && !shortsResultsExhausted -> {
+                    isLoadingMore = true
+                    val more = viewModel.loadMoreShorts(query, selectedDateFilter, effectiveSort)
+                    if (more.isEmpty()) {
+                        shortsResultsExhausted = true
+                    } else {
+                        val merged = (shortsOnlyResults + more).distinctBy { it.videoId }
+                        if (merged.size == shortsOnlyResults.size) shortsResultsExhausted = true
+                        shortsOnlyResults = merged
                     }
                 }
                 loadingVideoSongs && videoSongResults.isNotEmpty() && !videoResultsExhausted -> {
@@ -542,6 +618,12 @@ fun SearchScreen(
         val artistColumns = if (searchWide) (pageWidth / 200.dp).toInt().coerceIn(3, 7) else 2
         val collectionColumns = if (searchWide) (pageWidth / 420.dp).toInt().coerceIn(2, 3) else 1
         val songGridColumns = (pageWidth / 220.dp).toInt().coerceIn(2, 5)
+        val windowWidth = windowDpSize().width
+        val shortsColumns = when {
+            windowWidth >= 840.dp -> 4
+            windowWidth >= 600.dp -> 3
+            else -> 2
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -596,24 +678,28 @@ fun SearchScreen(
             }
 
             // Video Mode filters, hidden while a pasted link resolves: the
-            // Videos / Playlists / Channels toggle, plus upload-date + sort
-            // pills that only apply to video results
+            // Videos / Shorts / Playlists / Channels toggle, plus upload-date + sort
+            // pills for video and Shorts results
             if (videoMode && query.isNotEmpty() && parsedLink == null) {
                 item {
+                    val selectedCatIndex = visibleVideoCategories.indexOf(selectedVideoCategory).coerceAtLeast(0)
                     SearchPillRow(
-                        options = VideoSearchCategory.entries.map { category ->
+                        options = visibleVideoCategories.map { category ->
                             when (category) {
                                 VideoSearchCategory.VIDEOS -> stringResource(R.string.cat_videos)
+                                VideoSearchCategory.SHORTS -> stringResource(R.string.cat_shorts)
                                 VideoSearchCategory.PLAYLISTS -> stringResource(R.string.cat_playlists)
                                 VideoSearchCategory.CHANNELS -> stringResource(R.string.cat_channels)
                             }
                         },
-                        selectedIndex = selectedVideoCategory.ordinal,
-                        onSelect = { selectedVideoCategory = VideoSearchCategory.entries[it] },
+                        selectedIndex = selectedCatIndex,
+                        onSelect = { selectedVideoCategory = visibleVideoCategories[it] },
                         modifier = Modifier.padding(top = 8.dp)
                     )
                 }
-                if (selectedVideoCategory == VideoSearchCategory.VIDEOS) {
+                if (selectedVideoCategory == VideoSearchCategory.VIDEOS ||
+                    selectedVideoCategory == VideoSearchCategory.SHORTS
+                ) {
                     item {
                         SearchPillRow(
                             options = VideoSearchDateFilter.entries.map { it.label },
@@ -622,11 +708,16 @@ fun SearchScreen(
                             modifier = Modifier.padding(top = 6.dp)
                         )
                     }
+                    val availableSorts = if (selectedVideoCategory == VideoSearchCategory.SHORTS) {
+                        listOf(VideoSearchSort.RELEVANCE, VideoSearchSort.UPLOAD_DATE)
+                    } else {
+                        VideoSearchSort.entries
+                    }
                     item {
                         SearchPillRow(
-                            options = VideoSearchSort.entries.map { it.label },
-                            selectedIndex = selectedSort.ordinal,
-                            onSelect = { selectedSort = VideoSearchSort.entries[it] },
+                            options = availableSorts.map { it.label },
+                            selectedIndex = availableSorts.indexOf(selectedSort).coerceAtLeast(0),
+                            onSelect = { selectedSort = availableSorts[it] },
                             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
                         )
                     }
@@ -648,14 +739,33 @@ fun SearchScreen(
                                     video.viewCount.takeIf { it.isNotBlank() },
                                     video.uploadedDate
                                 ).joinToString(" • ")
+                                val openAsShort = videoMode && parsedLink.isShort && !shortsHardBlocked
                                 LinkHeroCard(
                                     title = video.title,
                                     subtitle = subtitle,
                                     thumbnailUrl = video.highResThumbnailUrl ?: video.thumbnailUrl,
                                     durationText = video.formattedDuration.takeIf { it.isNotBlank() },
-                                    badgeText = if (videoMode) stringResource(R.string.badge_video) else stringResource(R.string.badge_song),
+                                    badgeText = when {
+                                        openAsShort -> stringResource(R.string.cat_shorts)
+                                        videoMode -> stringResource(R.string.badge_video)
+                                        else -> stringResource(R.string.badge_song)
+                                    },
                                     onPlay = {
-                                        if (videoMode) {
+                                        if (openAsShort) {
+                                            onOpenShorts(
+                                                listOf(
+                                                    ShortsItem(
+                                                        videoId = video.videoId,
+                                                        title = video.title,
+                                                        viewCount = video.viewCount,
+                                                        thumbnailUrl = video.thumbnailUrl,
+                                                        channelId = video.channelId,
+                                                        channelName = video.channelName
+                                                    )
+                                                ),
+                                                0
+                                            )
+                                        } else if (videoMode) {
                                             onVideoClick(video)
                                         } else {
                                             onPlayRadio(video.toSong())
@@ -766,6 +876,7 @@ fun SearchScreen(
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
                                     when {
+                                        videoMode && selectedVideoCategory == VideoSearchCategory.SHORTS -> stringResource(R.string.searching_shorts)
                                         videoMode && selectedVideoCategory == VideoSearchCategory.PLAYLISTS -> stringResource(R.string.searching_playlists)
                                         videoMode || selectedCategory == SearchCategory.VIDEOS -> stringResource(R.string.searching_videos)
                                         selectedCategory == SearchCategory.ARTISTS -> stringResource(R.string.searching_artists)
@@ -871,9 +982,11 @@ fun SearchScreen(
                 }
 
                 // Video Mode Results: the pill strip above decides which
-                // search ran, so only one of these lists is ever populated.
+                // search ran, so only the active category is populated.
                 videoMode && (
                     videoResults.isNotEmpty() ||
+                        videoShortResults.isNotEmpty() ||
+                        shortsOnlyResults.isNotEmpty() ||
                         videoPlaylistResults.isNotEmpty() ||
                         channelResults.isNotEmpty()
                     ) -> {
@@ -909,6 +1022,61 @@ fun SearchScreen(
                         }
                     }
 
+                    if (shortsOnlyResults.isNotEmpty() && !shortsHardBlocked) {
+                        item { SearchResultHeader(stringResource(R.string.cat_shorts), shortsOnlyResults.size) }
+
+                        val shortsRows = shortsOnlyResults.chunked(shortsColumns)
+                        val shortsRowKeys = queueRowKeys(
+                            shortsRows.map { it.firstOrNull()?.videoId.orEmpty() },
+                            "sr-shorts-grid"
+                        )
+                        itemsIndexed(shortsRows, key = { index, _ -> shortsRowKeys[index] }) { rowIndex, row ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = SentupGroup.inset),
+                                horizontalArrangement = Arrangement.spacedBy(SearchTileGap)
+                            ) {
+                                row.forEachIndexed { colIndex, shortItem ->
+                                    val absoluteIndex = rowIndex * shortsColumns + colIndex
+                                    ShortsSearchCard(
+                                        short = shortItem,
+                                        onClick = {
+                                            viewModel.addToSearchHistory(query)
+                                            onOpenShorts(shortsOnlyResults, absoluteIndex)
+                                        },
+                                        onLongClick = { onVideoLongPress(shortItem.toVideoItem()) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(shortsColumns - row.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(SearchTileGap))
+                        }
+
+                        item {
+                            SearchPagingFooter(
+                                isLoadingMore = isLoadingMore,
+                                isExhausted = shortsResultsExhausted
+                            )
+                        }
+                    }
+
+                    if (videoShortResults.isNotEmpty() && !shortsHardBlocked) {
+                        item(key = "sr-videos-shorts-shelf") {
+                            ShortsSearchShelf(
+                                shorts = videoShortResults,
+                                onShortClick = { index ->
+                                    viewModel.addToSearchHistory(query)
+                                    onOpenShorts(videoShortResults, index)
+                                },
+                                onShortLongClick = { short -> onVideoLongPress(short.toVideoItem()) }
+                            )
+                        }
+                    }
+
                     if (videoResults.isNotEmpty()) {
                         item { SearchResultHeader(stringResource(R.string.source_youtube_videos), videoResults.size) }
 
@@ -925,6 +1093,13 @@ fun SearchScreen(
                             )
                         }
 
+                        item {
+                            SearchPagingFooter(
+                                isLoadingMore = isLoadingMore,
+                                isExhausted = videoResultsExhausted
+                            )
+                        }
+                    } else if (videoShortResults.isNotEmpty() && !shortsHardBlocked) {
                         item {
                             SearchPagingFooter(
                                 isLoadingMore = isLoadingMore,
@@ -1156,7 +1331,7 @@ fun SearchScreen(
                     }
                 }
 
-                filteredLocalSongs.isEmpty() && youtubeResults.isEmpty() && query.isNotEmpty() -> {
+                ((videoMode || (filteredLocalSongs.isEmpty() && youtubeResults.isEmpty())) && query.isNotEmpty()) -> {
                     // One icon, one sentence, one way back to a clean field.
                     item {
                         SearchStateMessage(
@@ -1224,7 +1399,7 @@ enum class SearchCategory {
 
 /** What a search can be filtered to in video mode. */
 enum class VideoSearchCategory {
-    VIDEOS, PLAYLISTS, CHANNELS
+    VIDEOS, SHORTS, PLAYLISTS, CHANNELS
 }
 
 /** From this width results go into columns; below it, the phone's one list. */
@@ -2959,6 +3134,109 @@ private fun SearchPagingFooter(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
             )
+        }
+    }
+}
+
+@Composable
+private fun ShortsSearchShelf(
+    shorts: List<ShortsItem>,
+    onShortClick: (Int) -> Unit,
+    onShortLongClick: (ShortsItem) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SearchResultHeader(stringResource(R.string.search_shorts_shelf), shorts.size)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = SentupGroup.inset),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            itemsIndexed(shorts, key = { _, short -> "sr-shelf-${short.videoId}" }) { index, short ->
+                ShortsSearchCard(
+                    short = short,
+                    onClick = { onShortClick(index) },
+                    onLongClick = { onShortLongClick(short) },
+                    modifier = Modifier.width(136.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun ShortsSearchCard(
+    short: ShortsItem,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberSentupHaptics()
+    val scrim = MaterialTheme.colorScheme.scrim
+    val onScrim = onScrimLabelColor()
+    val imageUrl = googleImageAtSize(short.portraitThumbnailUrl, 480) ?: short.portraitThumbnailUrl
+    Box(
+        modifier = modifier
+            .aspectRatio(9f / 16f)
+            .clip(RoundedCornerShape(SentupRadii.tile))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            )
+    ) {
+        AsyncImage(
+            model = imageUrl,
+            contentDescription = short.title,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Transparent, scrim.copy(alpha = 0.78f))
+                    )
+                )
+        )
+        ThumbnailBadge(
+            text = stringResource(R.string.cat_shorts),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (short.title.isNotBlank()) {
+                Text(
+                    text = short.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = onScrim,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            val meta = listOfNotNull(
+                short.channelName.takeIf { it.isNotBlank() && !isMissingChannelName(it) },
+                short.viewCount.takeIf { it.isNotBlank() }
+            ).joinToString(" • ")
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = onScrim.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

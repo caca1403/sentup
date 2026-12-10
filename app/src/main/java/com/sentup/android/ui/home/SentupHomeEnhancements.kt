@@ -2,6 +2,8 @@ package com.sentup.android.ui.home
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
@@ -379,6 +382,59 @@ fun HomePinHubSection(
     val totalPins = pinnedCustom.size + pinnedPFolders.size + pinnedWatch.size +
         pinnedMusicPl.size + pins.artists.size
 
+    if (totalPins == 0) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = SentupGroup.inset, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Sabitlenenler",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                onClick = onOpenPinManager,
+                shape = RoundedCornerShape(SentupRadii.pill),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Sabitle",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -402,67 +458,39 @@ fun HomePinHubSection(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = if (totalPins > 0) "Sabitlenenler ($totalPins)" else "Sabitlenenler Merkezi",
+                    text = "Sabitlenenler ($totalPins)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
-            FilledTonalButton(
+            Surface(
                 onClick = onOpenPinManager,
                 shape = RoundedCornerShape(SentupRadii.pill),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp)
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Sabitle / Yönet", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Yönet",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
 
-        if (totalPins == 0) {
-            Surface(
-                onClick = onOpenPinManager,
-                shape = RoundedCornerShape(SentupRadii.card),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = SentupGroup.inset, vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Klasör, İzleme Listesi ve Sınırsız Sanatçı Sabitle",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Buraya dokunarak sevdiğin klasörleri, izleme listelerini ve istediğin kadar sanatçıyı ana sayfaya ekle.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2
-                        )
-                    }
-                }
-            }
-        } else {
+        run {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = SentupGroup.inset, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1048,6 +1076,7 @@ private fun PinArtistRow(
  * Live mini console + playback speed + sleep timer bar + smart lens filter +
  * sonic energy launcher — supercharges YouTube Music Home above stock UX.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicHomeProControlDeck(
     currentSong: Song?,
@@ -1070,211 +1099,371 @@ fun MusicHomeProControlDeck(
     modifier: Modifier = Modifier
 ) {
     var selectedSpeed by rememberSaveable { mutableStateOf(1.0f) }
-    var selectedEnergy by rememberSaveable { mutableIntStateOf(1) } // 0 calm, 1 balanced, 2 energy
+    var selectedEnergy by rememberSaveable { mutableIntStateOf(1) }
+    var showAudioStudioSheet by rememberSaveable { mutableStateOf(false) }
     val hasSleep = sleepEndsAtMs != null || sleepEndOfTrack
+    val hasAudioTweaks = kotlin.math.abs(selectedSpeed - 1.0f) > 0.02f || hasSleep
 
-    Column(
+    LazyRow(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = SentupGroup.gap),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(vertical = 2.dp),
+        contentPadding = PaddingValues(horizontal = SentupGroup.inset),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Feature: Instant Smart Lens Filter Bar
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = SentupGroup.inset),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(HomeSonicFilter.entries, key = { "lens_${it.name}" }) { filter ->
-                FilterChip(
-                    selected = selectedFilter == filter,
-                    onClick = { onFilterChange(filter) },
-                    label = { Text(filter.label) },
-                    leadingIcon = if (selectedFilter == filter) {
-                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    } else null
+        item(key = "music_studio_btn") {
+            Surface(
+                onClick = { showAudioStudioSheet = true },
+                shape = RoundedCornerShape(SentupRadii.pill),
+                color = if (hasAudioTweaks) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = if (hasAudioTweaks) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                } else {
+                    null
+                }
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Equalizer,
+                        contentDescription = "Ses Stüdyosu",
+                        tint = if (hasAudioTweaks) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+        items(HomeSonicFilter.entries, key = { "lens_${it.name}" }) { filter ->
+            val selected = selectedFilter == filter
+            Surface(
+                onClick = { onFilterChange(filter) },
+                shape = RoundedCornerShape(SentupRadii.pill),
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Text(
+                    text = filter.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }
         }
+    }
 
-        // Feature: Live Now-Playing Quick Transport + Tempo + Sleep Timer Console
-        Surface(
-            shape = RoundedCornerShape(SentupRadii.card),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = SentupGroup.inset)
+    if (showAudioStudioSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAudioStudioSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
+                // Studio Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Equalizer,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
                         )
-                        Column {
-                            Text(
-                                text = currentSong?.title ?: "Canlı Ses Kontrol Konsolu",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = currentSong?.artist ?: "Tempo, uyku zamanlayıcı ve enerji profili",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Ses Stüdyosu",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = buildString {
+                                append("Tempo ${selectedSpeed}x")
+                                if (hasSleep) append(" • Uyku zamanlayıcı aktif")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (hasSleep) {
+                        TextButton(onClick = onCancelSleep) {
+                            Text("Uyku İptal")
                         }
                     }
-                    if (currentSong != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FilledTonalIconButton(onClick = onPrevious, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Önceki", modifier = Modifier.size(18.dp))
-                            }
-                            FilledTonalIconButton(onClick = onPlayPause, modifier = Modifier.size(34.dp)) {
+                }
+
+                // Mini Transport (shown only when a song is loaded)
+                if (currentSong != null) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "Oynat/Duraklat",
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            FilledTonalIconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = "Sonraki", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-
-                // Speed / Tempo Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Speed,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Hız:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    listOf(0.9f to "0.9x Gece", 1.0f to "1.0x Normal", 1.1f to "1.1x Spor", 1.25f to "1.25x Hızlı").forEach { (spd, label) ->
-                        FilterChip(
-                            selected = kotlin.math.abs(selectedSpeed - spd) < 0.02f,
-                            onClick = {
-                                selectedSpeed = spd
-                                onSetSpeed(spd)
-                            },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                // Sleep Timer Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bedtime,
-                        contentDescription = null,
-                        tint = if (hasSleep) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Uyku:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    listOf(15, 30, 45).forEach { mins ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { onStartSleepMinutes(mins) },
-                            label = { Text("$mins dk") }
-                        )
-                    }
-                    FilterChip(
-                        selected = sleepEndOfTrack,
-                        onClick = onStartSleepEndOfTrack,
-                        label = { Text("Şarkı Sonu") }
-                    )
-                    if (hasSleep) {
-                        FilterChip(
-                            selected = true,
-                            onClick = onCancelSleep,
-                            label = { Text("İptal Et") }
-                        )
-                    }
-                }
-
-                // Sonic Energy & Quick Action Launchers
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(0 to "Sakin", 1 to "Dengeli", 2 to "Enerjik").forEach { (level, title) ->
-                        val active = selectedEnergy == level
-                        Surface(
-                            onClick = {
-                                selectedEnergy = level
-                                onLaunchEnergyMix(level)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (level == 2) Icons.Rounded.Bolt else if (level == 0) Icons.Rounded.Bedtime else Icons.Rounded.Tune,
-                                    contentDescription = null,
-                                    tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                    text = currentSong.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = currentSong.artist,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FilledTonalIconButton(onClick = onPrevious, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Önceki", modifier = Modifier.size(18.dp))
+                                }
+                                FilledTonalIconButton(onClick = onPlayPause, modifier = Modifier.size(34.dp)) {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = "Oynat/Duraklat",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                FilledTonalIconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Rounded.SkipNext, contentDescription = "Sonraki", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 1. Connected Speed Segmented Tray
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Tempo",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(0.9f to "0.9x", 1.0f to "1.0x", 1.1f to "1.1x", 1.25f to "1.25x").forEach { (spd, label) ->
+                                val selected = kotlin.math.abs(selectedSpeed - spd) < 0.02f
+                                val segColor by animateColorAsState(
+                                    targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    label = "musicSpeedSeg"
+                                )
+                                Surface(
+                                    onClick = {
+                                        selectedSpeed = spd
+                                        onSetSpeed(spd)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = segColor,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Sleep Timer Segmented Tray
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Uyku Zamanlayıcısı",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(15, 30, 45).forEach { mins ->
+                                Surface(
+                                    onClick = {
+                                        onStartSleepMinutes(mins)
+                                        showAudioStudioSheet = false
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "$mins dk",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 10.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    onStartSleepEndOfTrack()
+                                    showAudioStudioSheet = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (sleepEndOfTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier.weight(1.15f)
+                            ) {
+                                Text(
+                                    text = "Şarkı Sonu",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (sleepEndOfTrack) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (sleepEndOfTrack) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
                                 )
                             }
                         }
                     }
                 }
 
+                // 3. Energy Profile Cards
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enerji Profili",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            Triple(0, "Sakin", Icons.Rounded.Bedtime),
+                            Triple(1, "Dengeli", Icons.Rounded.Tune),
+                            Triple(2, "Enerjik", Icons.Rounded.Bolt)
+                        ).forEach { (level, title, icon) ->
+                            val active = selectedEnergy == level
+                            Surface(
+                                onClick = {
+                                    selectedEnergy = level
+                                    onLaunchEnergyMix(level)
+                                    showAudioStudioSheet = false
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (active) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Smart Mix & Offline Vault Launchers
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilledTonalButton(
-                        onClick = onLaunchArtistSpaced,
+                        onClick = {
+                            onLaunchArtistSpaced()
+                            showAudioStudioSheet = false
+                        },
                         shape = RoundedCornerShape(SentupRadii.pill),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -1283,7 +1472,10 @@ fun MusicHomeProControlDeck(
                         Text("Sanatçı Aralıklı", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
-                        onClick = onLaunchOfflineVault,
+                        onClick = {
+                            onLaunchOfflineVault()
+                            showAudioStudioSheet = false
+                        },
                         enabled = offlineCount > 0,
                         shape = RoundedCornerShape(SentupRadii.pill),
                         modifier = Modifier.weight(1f)

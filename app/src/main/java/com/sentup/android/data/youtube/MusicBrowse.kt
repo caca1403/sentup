@@ -394,14 +394,18 @@ internal class MusicBrowse(
     }
 
     private fun radioPanelSongs(videoId: String): List<Song> {
+        val glField = http.effectiveGl()?.let { "\"gl\": \"$it\"" }
+        val clientLines = listOfNotNull(
+            "\"clientName\": \"WEB_REMIX\"",
+            "\"clientVersion\": \"$WEB_REMIX_VERSION\"",
+            "\"hl\": \"${apiHl()}\"",
+            glField
+        ).joinToString(",\n                        ")
         val jsonBody = """
             {
                 "context": {
                     "client": {
-                        "clientName": "WEB_REMIX",
-                        "clientVersion": "$WEB_REMIX_VERSION",
-                        "hl": "${apiHl()}",
-                        "gl": "${http.contentRegion()}"
+                        $clientLines
                     }
                 },
                 "videoId": "$videoId",

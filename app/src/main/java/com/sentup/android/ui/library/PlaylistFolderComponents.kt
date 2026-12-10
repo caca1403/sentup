@@ -1,7 +1,10 @@
 ﻿package com.sentup.android.ui.library
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +53,7 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -58,10 +63,13 @@ import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Remove
@@ -88,6 +96,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,12 +107,15 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -1954,7 +1966,7 @@ fun GenreClusterSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
@@ -1968,24 +1980,33 @@ fun GenreClusterSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Akıllı Tür Ortaklığı (ML)",
+                        text = "Akıllı Tür Ortaklığı",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = if (limitToCurrentFolder && canScopeToFolder) {
-                            "$scopeFolderName klasöründeki ${activeArtistNames.size} sanatçı analiz edildi"
+                            "$scopeFolderName içindeki ${activeArtistNames.size} sanatçı"
                         } else {
-                            "iTunes/Deezer + sözcük + klasör ortaklığı ile ${activeArtistNames.size} sanatçı gruplandı"
+                            "Kitaplıktaki ${activeArtistNames.size} sanatçı gruplandı"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1993,32 +2014,51 @@ fun GenreClusterSheet(
                 }
             }
             if (canScopeToFolder) {
-                Spacer(Modifier.height(10.dp))
-                Row(
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 20.dp)
                 ) {
-                    FilterChip(
-                        selected = limitToCurrentFolder,
-                        onClick = { limitToCurrentFolder = true },
-                        label = {
-                            Text(
-                                text = "Bu Klasör ($scopeFolderName)",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            true to "Bu Klasör ($scopeFolderName)",
+                            false to "Tüm Kitaplık (${artistNames.size})"
+                        ).forEach { (isFolderScope, label) ->
+                            val selected = limitToCurrentFolder == isFolderScope
+                            val segColor by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                label = "genreClusterScope"
                             )
+                            Surface(
+                                onClick = { limitToCurrentFolder = isFolderScope },
+                                shape = RoundedCornerShape(12.dp),
+                                color = segColor,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp)
+                                )
+                            }
                         }
-                    )
-                    FilterChip(
-                        selected = !limitToCurrentFolder,
-                        onClick = { limitToCurrentFolder = false },
-                        label = { Text("Tüm Kitaplık (${artistNames.size})") }
-                    )
+                    }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             if (isAnalyzing) {
                 LinearProgressIndicator(
                     modifier = Modifier
@@ -2045,23 +2085,35 @@ fun GenreClusterSheet(
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(clusters, key = { it.genre.name }) { cluster ->
                         val confPct = (cluster.averageConfidence * 100).toInt()
+                        var expandedAll by remember(cluster.genre) { mutableStateOf(false) }
                         Surface(
-                            shape = RoundedCornerShape(SentupRadii.card),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    )
+                                    .padding(vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
@@ -2096,63 +2148,177 @@ fun GenreClusterSheet(
                                         )
                                     }
                                 }
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    cluster.artists.forEach { artistName ->
-                                        val art = artistPhotos[artistName]
-                                        val pred = artistGenres[artistName]
-                                        val artistPct = pred?.let { (it.confidence * 100).toInt() }
-                                        Surface(
-                                            onClick = {
-                                                onDismiss()
-                                                onOpenArtist(artistName)
-                                            },
-                                            shape = RoundedCornerShape(SentupRadii.pill),
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                                if (expandedAll) {
+                                    FlowRow(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        cluster.artists.forEach { artistName ->
+                                            val art = artistPhotos[artistName]
+                                            val pred = artistGenres[artistName]
+                                            val artistPct = pred?.let { (it.confidence * 100).toInt() }
+                                            Surface(
+                                                onClick = {
+                                                    onDismiss()
+                                                    onOpenArtist(artistName)
+                                                },
+                                                shape = RoundedCornerShape(SentupRadii.pill),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHighest
                                             ) {
-                                                if (!art.isNullOrBlank()) {
-                                                    AsyncImage(
-                                                        model = com.sentup.android.data.googleImageAtSize(art, 120),
-                                                        contentDescription = null,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier
-                                                            .size(22.dp)
-                                                            .clip(CircleShape)
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    if (!art.isNullOrBlank()) {
+                                                        AsyncImage(
+                                                            model = com.sentup.android.data.googleImageAtSize(art, 120),
+                                                            contentDescription = null,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier
+                                                                .size(22.dp)
+                                                                .clip(CircleShape)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = artistName,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1
                                                     )
+                                                    if (artistPct != null) {
+                                                        Text(
+                                                            text = "%$artistPct",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                    if (onInspectArtistGenre != null) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Edit,
+                                                            contentDescription = "Türü düzenle",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier
+                                                                .size(14.dp)
+                                                                .clickable {
+                                                                    onInspectArtistGenre(artistName)
+                                                                }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        items(cluster.artists, key = { "${cluster.genre.name}_$it" }) { artistName ->
+                                            val art = artistPhotos[artistName]
+                                            val pred = artistGenres[artistName]
+                                            val artistPct = pred?.let { (it.confidence * 100).toInt() }
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier
+                                                    .width(68.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable {
+                                                        onDismiss()
+                                                        onOpenArtist(artistName)
+                                                    }
+                                                    .padding(vertical = 4.dp)
+                                            ) {
+                                                Box(modifier = Modifier.size(52.dp)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (!art.isNullOrBlank()) {
+                                                            AsyncImage(
+                                                                model = com.sentup.android.data.googleImageAtSize(art, 120),
+                                                                contentDescription = null,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        } else {
+                                                            Icon(
+                                                                Icons.Rounded.Person,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(22.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    if (onInspectArtistGenre != null) {
+                                                        Surface(
+                                                            onClick = { onInspectArtistGenre(artistName) },
+                                                            shape = CircleShape,
+                                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .size(18.dp)
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Edit,
+                                                                    contentDescription = "Türü düzenle",
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(10.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    if (artistPct != null) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(SentupRadii.pill),
+                                                            color = Color.Black.copy(alpha = 0.7f),
+                                                            modifier = Modifier.align(Alignment.BottomCenter)
+                                                        ) {
+                                                            Text(
+                                                                text = "%$artistPct",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = Color.White,
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                                 Text(
                                                     text = artistName,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    maxLines = 1
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
-                                                if (artistPct != null) {
-                                                    Text(
-                                                        text = "%$artistPct",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                                if (onInspectArtistGenre != null) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Edit,
-                                                        contentDescription = "Türü düzenle",
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier
-                                                            .size(14.dp)
-                                                            .clickable {
-                                                                onInspectArtistGenre(artistName)
-                                                            }
-                                                    )
-                                                }
                                             }
+                                        }
+                                    }
+                                }
+
+                                if (cluster.artists.size > 10) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        TextButton(
+                                            onClick = { expandedAll = !expandedAll },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(28.dp)
+                                        ) {
+                                            Text(
+                                                text = if (expandedAll) "Daralt" else "Tümünü Gör (${cluster.artists.size})",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
                                         }
                                     }
                                 }
@@ -2189,7 +2355,8 @@ fun AutonomousMixStudioHeader(
         focusLabel: String,
         artists: List<String>,
         targetCount: Int,
-        perArtistCount: Int
+        perArtistCount: Int,
+        nliAnalysis: com.sentup.android.ml.ZeroShotMoodNliEngine.MoodNliAnalysis?
     ) -> List<com.sentup.android.data.Song>,
     onPlayMix: (List<com.sentup.android.data.Song>) -> Unit,
     onShuffleMix: (List<com.sentup.android.data.Song>) -> Unit,
@@ -2226,13 +2393,39 @@ fun AutonomousMixStudioHeader(
     var generateError by remember { mutableStateOf<String?>(null) }
     var savedToast by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
+    val nliModelState by com.sentup.android.ml.ZeroShotMoodNliEngine.state.collectAsState()
+    var liveNliAnalysis by remember {
+        mutableStateOf<com.sentup.android.ml.ZeroShotMoodNliEngine.MoodNliAnalysis?>(null)
+    }
+    var isAnalyzingNli by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        com.sentup.android.ml.ZeroShotMoodNliEngine.refreshState(context)
+    }
+
+    LaunchedEffect(customPrompt, nliModelState) {
+        val clean = customPrompt.trim()
+        if (clean.length < 2 || nliModelState !is com.sentup.android.ml.ZeroShotMoodNliEngine.ModelState.Ready) {
+            liveNliAnalysis = null
+            isAnalyzingNli = false
+            return@LaunchedEffect
+        }
+        isAnalyzingNli = true
+        kotlinx.coroutines.delay(450)
+        liveNliAnalysis = runCatching {
+            com.sentup.android.ml.ZeroShotMoodNliEngine.analyzeMoodPrompt(context, clean)
+        }.getOrNull()
+        isAnalyzingNli = false
+    }
+
     val selectedGenre = remember(selectedGenreName) {
         selectedGenreName?.let { name ->
             com.sentup.android.ml.GenreClassifierMlEngine.MusicGenre.entries.firstOrNull { it.name == name }
         }
     }
 
-    val localBuiltMix = remember(poolSongs, targetMinutes, focusMode, selectedGenre, likedIds, downloadedIds, playCounts) {
+    val localBuiltMix = remember(poolSongs, targetMinutes, focusMode, selectedGenre, likedIds, downloadedIds, playCounts, liveNliAnalysis) {
         val base = when (focusMode) {
             AutonomousFocusMode.Balanced -> poolSongs
             AutonomousFocusMode.Discovery -> poolSongs.sortedBy { playCounts[it.id] ?: 0 }
@@ -2268,10 +2461,13 @@ fun AutonomousMixStudioHeader(
         val targetMs = targetMinutes * 60_000L
         val picked = mutableListOf<com.sentup.android.data.Song>()
         var accMs = 0L
-        val candidates = if (focusMode == AutonomousFocusMode.Discovery) {
-            genreFiltered
-        } else {
-            genreFiltered.shuffled()
+        val activeAnalysis = liveNliAnalysis
+        val candidates = when {
+            activeAnalysis != null -> genreFiltered.sortedByDescending {
+                com.sentup.android.ml.ZeroShotMoodNliEngine.scoreSongForAnalysis(it, activeAnalysis)
+            }
+            focusMode == AutonomousFocusMode.Discovery -> genreFiltered
+            else -> genreFiltered.shuffled()
         }
         for (song in candidates) {
             if (accMs >= targetMs && picked.size >= 5) break
@@ -2286,56 +2482,396 @@ fun AutonomousMixStudioHeader(
     val totalMins = (builtMix.sumOf { it.duration.coerceAtLeast(180_000L) } / 60_000L).coerceAtLeast(0L)
     val desiredCount = (targetMinutes / 3).coerceIn(8, 50)
 
+    var showFineTuning by rememberSaveable { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = SentupGroup.inset, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 1. Hero Prompt & Quick Vibe Presets Card
         Surface(
-            shape = RoundedCornerShape(SentupRadii.card),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(28.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Otonom Karışım Stüdyosu",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        text = "İster YouTube Music'ten anlık üret, ister kitaplığından harmanla",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                    )
-                }
-                FilledTonalButton(
-                    onClick = onOpenMixMaker,
-                    shape = RoundedCornerShape(SentupRadii.pill),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Sanatçı Seç")
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Otonom Karışım Stüdyosu",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Ruh halini yaz veya sanatçı seç, anında karışım üret",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenMixMaker,
+                        shape = RoundedCornerShape(SentupRadii.pill),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("Sanatçı Seç", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = customPrompt,
+                    onValueChange = {
+                        customPrompt = it
+                        generateError = null
+                    },
+                    placeholder = { Text("Gece sürüşü, akustik türkçe, antrenman...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = if (customPrompt.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { customPrompt = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(SentupRadii.pill),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Gece Sürüşü", "Odaklan", "Antrenman", "Nostalji", "Akustik").forEach { preset ->
+                        val active = customPrompt.equals(preset, ignoreCase = true)
+                        Surface(
+                            onClick = {
+                                customPrompt = if (active) "" else preset
+                                generateError = null
+                            },
+                            shape = RoundedCornerShape(SentupRadii.pill),
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                        ) {
+                            Text(
+                                text = preset,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                // NLI Model Status Strip
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    when (val ms = nliModelState) {
+                        is com.sentup.android.ml.ZeroShotMoodNliEngine.ModelState.NotDownloaded,
+                        is com.sentup.android.ml.ZeroShotMoodNliEngine.ModelState.Error -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Psychology,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Multilingual-E5 Yapay Zeka (135 MB)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (ms is com.sentup.android.ml.ZeroShotMoodNliEngine.ModelState.Error) {
+                                            "Hata: ${ms.message}"
+                                        } else {
+                                            "Türkçe/İngilizce her kelimeyi çevrimdışı analiz eder"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (ms is com.sentup.android.ml.ZeroShotMoodNliEngine.ModelState.Error) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        scope.launch {
+                                            com.sentup.android.ml.ZeroShotMoodNliEngine.downloadModel(context)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(SentupRadii.pill),
+                                    color = MaterialTheme.colorScheme.primary
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "İndir",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        is com.sentup.android.ml.ZeroShotMoodNliEngine.ModelState.Downloading -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${ms.fileLabel} · ${(ms.progress * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    TextButton(
+                                        onClick = { com.sentup.android.ml.ZeroShotMoodNliEngine.cancelDownload() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp)
+                                    ) {
+                                        Text("İptal", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { ms.progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(SentupRadii.pill))
+                                )
+                            }
+                        }
+
+                        is com.sentup.android.ml.ZeroShotMoodNliEngine.ModelState.Loading -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = "E5 modeli yükleniyor...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        is com.sentup.android.ml.ZeroShotMoodNliEngine.ModelState.Ready -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Psychology,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Multilingual-E5 · Çevrimdışı Hazır",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            com.sentup.android.ml.ZeroShotMoodNliEngine.deleteModel(context)
+                                            liveNliAnalysis = null
+                                        }
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Modeli kaldır",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Live NLI Understanding Strip
+                val analysisSnapshot = liveNliAnalysis
+                if (isAnalyzingNli || analysisSnapshot != null) {
+                    val meaning = if (!isAnalyzingNli) analysisSnapshot?.resolvedMeaning else null
+                    if (!meaning.isNullOrBlank()) {
+                        Text(
+                            text = "Anlam: $meaning",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isAnalyzingNli) {
+                            Surface(
+                                shape = RoundedCornerShape(SentupRadii.pill),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 1.8.dp
+                                    )
+                                    Text(
+                                        text = "Ruh hali çözümleniyor...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        } else if (analysisSnapshot != null) {
+                            analysisSnapshot.moodScores.firstOrNull()?.let { topMood ->
+                                Surface(
+                                    shape = RoundedCornerShape(SentupRadii.pill),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "${topMood.mood.displayNameTr} %${(topMood.score * 100).toInt()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                            analysisSnapshot.genreScores.take(2).forEach { gs ->
+                                Surface(
+                                    shape = RoundedCornerShape(SentupRadii.pill),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = "${gs.displayNameTr} %${(gs.score * 100).toInt()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${analysisSnapshot.inferenceMs} ms",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
 
+        // 2. Artists Selection & Live YouTube Search Card
         Surface(
-            shape = RoundedCornerShape(SentupRadii.card),
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -2344,336 +2880,293 @@ fun AutonomousMixStudioHeader(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
-                    value = customPrompt,
-                    onValueChange = {
-                        customPrompt = it
-                        generateError = null
-                    },
-                    placeholder = { Text("İstek / ruh hali / sanatçı yaz (ör. Gece Sürüşü, Anadolu Rock)") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (customPrompt.isNotEmpty()) {
-                            IconButton(onClick = { customPrompt = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = null)
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(SentupRadii.pill),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Sanatçılar",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (pickedArtists.isNotEmpty()) {
+                        Text(
+                            text = "${pickedArtists.size} seçili",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
 
                 if (folderArtists.isNotEmpty()) {
-                    Text(
-                        text = "Klasörlerindeki Sanatçılar",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        folderArtists.take(15).forEach { artist ->
+                        folderArtists.take(18).forEach { artist ->
                             val isPicked = artist in pickedArtists
-                            FilterChip(
-                                selected = isPicked,
+                            Surface(
                                 onClick = {
                                     pickedArtists = if (isPicked) pickedArtists - artist else pickedArtists + artist
                                     savedToast = false
                                     generateError = null
                                 },
-                                label = { Text(artist) }
-                            )
+                                shape = RoundedCornerShape(SentupRadii.pill),
+                                color = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                            ) {
+                                Text(
+                                    text = artist,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isPicked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Manuel Sanatçı Ekle (YouTube Music)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    val extraManualArtists = manualArtists.filter { it !in folderArtists }
-                    if (extraManualArtists.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            extraManualArtists.forEach { artist ->
-                                val isPicked = artist in pickedArtists
-                                FilterChip(
-                                    selected = isPicked,
-                                    onClick = {
-                                        pickedArtists = if (isPicked) pickedArtists - artist else pickedArtists + artist
+                val extraManualArtists = manualArtists.filter { it !in folderArtists }
+                if (extraManualArtists.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        extraManualArtists.forEach { artist ->
+                            val isPicked = artist in pickedArtists
+                            Surface(
+                                onClick = {
+                                    pickedArtists = if (isPicked) pickedArtists - artist else pickedArtists + artist
+                                    savedToast = false
+                                    generateError = null
+                                },
+                                shape = RoundedCornerShape(SentupRadii.pill),
+                                color = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = artist,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isPicked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Kaldır",
+                                        tint = if (isPicked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clickable {
+                                                manualArtists = manualArtists - artist
+                                                pickedArtists = pickedArtists - artist
+                                                savedToast = false
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = artistQuery,
+                    onValueChange = { value -> artistQuery = value },
+                    placeholder = { Text("YouTube Music'ten sanatçı ekle (örn: Tarkan)...") },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    trailingIcon = {
+                        if (isSearchingArtists) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else if (artistQuery.isNotBlank()) {
+                            IconButton(onClick = {
+                                artistQuery = ""
+                                artistResults = emptyList()
+                            }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Temizle", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(SentupRadii.pill),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (artistResults.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        artistResults.take(6).forEach { artistItem ->
+                            val added = artistItem.name in pickedArtists
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        if (added) {
+                                            pickedArtists = pickedArtists - artistItem.name
+                                        } else {
+                                            if (artistItem.name !in manualArtists) {
+                                                manualArtists = manualArtists + artistItem.name
+                                            }
+                                            pickedArtists = pickedArtists + artistItem.name
+                                        }
                                         savedToast = false
                                         generateError = null
-                                    },
-                                    label = { Text(artist) },
-                                    trailingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Kaldır",
-                                            modifier = Modifier
-                                                .size(16.dp)
-                                                .clickable {
-                                                    manualArtists = manualArtists - artist
-                                                    pickedArtists = pickedArtists - artist
-                                                    savedToast = false
-                                                }
-                                        )
                                     }
-                                )
-                            }
-                        }
-                    }
-
-                    androidx.compose.material3.OutlinedTextField(
-                        value = artistQuery,
-                        onValueChange = { value -> artistQuery = value },
-                        placeholder = { Text("Sanatçı ara (örn: Tarkan, Sezen Aksu)...") },
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        trailingIcon = {
-                            if (isSearchingArtists) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else if (artistQuery.isNotBlank()) {
-                                IconButton(onClick = {
-                                    artistQuery = ""
-                                    artistResults = emptyList()
-                                }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Temizle", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (artistResults.isNotEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .padding(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            artistResults.take(6).forEach { artistItem ->
-                                val added = artistItem.name in pickedArtists
-                                Row(
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            if (added) {
-                                                pickedArtists = pickedArtists - artistItem.name
-                                            } else {
-                                                if (artistItem.name !in manualArtists) {
-                                                    manualArtists = manualArtists + artistItem.name
-                                                }
-                                                pickedArtists = pickedArtists + artistItem.name
-                                            }
-                                            savedToast = false
-                                            generateError = null
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainer),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (!artistItem.thumbnailUrl.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = com.sentup.android.data.googleImageAtSize(artistItem.thumbnailUrl, 120),
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }
+                                    if (!artistItem.thumbnailUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = com.sentup.android.data.googleImageAtSize(artistItem.thumbnailUrl, 120),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = artistItem.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (artistItem.isVerified) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.CheckCircle,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        }
-                                        artistItem.subscriberCount?.takeIf { it.isNotBlank() }?.let { subs ->
-                                            Text(
-                                                text = subs,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(SentupRadii.pill),
-                                        color = if (added) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = if (added) "Seçili" else "+ Ekle",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = artistItem.name,
+                                            style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (added) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (artistItem.isVerified) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                    artistItem.subscriberCount?.takeIf { it.isNotBlank() }?.let { subs ->
+                                        Text(
+                                            text = subs,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Sanatçı Başına Şarkı (Maks. 100)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(SentupRadii.pill),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = "$perArtistCount şarkı / sanatçı",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalIconButton(
-                            onClick = {
-                                val next = (perArtistCount - 5).coerceIn(1, 100)
-                                perArtistCountText = next.toString()
-                                savedToast = false
-                            },
-                            enabled = perArtistCount > 1
-                        ) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "Azalt")
-                        }
-                        androidx.compose.material3.OutlinedTextField(
-                            value = perArtistCountText,
-                            onValueChange = { raw ->
-                                val digits = raw.filter { it.isDigit() }
-                                if (digits.isEmpty()) {
-                                    perArtistCountText = ""
-                                } else {
-                                    val clamped = (digits.toIntOrNull() ?: 100).coerceIn(1, 100)
-                                    perArtistCountText = clamped.toString()
+                                Surface(
+                                    shape = RoundedCornerShape(SentupRadii.pill),
+                                    color = if (added) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = if (added) "Seçili" else "+ Ekle",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (added) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
                                 }
-                                savedToast = false
-                            },
-                            label = { Text("1 - 100") },
-                            singleLine = true,
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.width(104.dp)
-                        )
-                        FilledTonalIconButton(
-                            onClick = {
-                                val next = (perArtistCount + 5).coerceIn(1, 100)
-                                perArtistCountText = next.toString()
-                                savedToast = false
-                            },
-                            enabled = perArtistCount < 100
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Artır")
-                        }
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(5, 10, 25, 50, 100).forEach { count ->
-                                FilterChip(
-                                    selected = perArtistCount == count,
-                                    onClick = {
-                                        perArtistCountText = count.toString()
-                                        savedToast = false
-                                    },
-                                    label = { Text("$count") }
-                                )
                             }
                         }
                     }
                 }
+            }
+        }
 
+        // 3. Mix Tuning & Controls Card
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
                     text = "Süre Hedefi",
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    listOf(15, 30, 60, 120).forEach { mins ->
-                        FilterChip(
-                            selected = targetMinutes == mins,
-                            onClick = { targetMinutes = mins; savedToast = false },
-                            label = { Text(if (mins >= 60) "${mins / 60} saat" else "$mins dk") }
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(15 to "15 dk", 30 to "30 dk", 60 to "1 sa", 120 to "2 sa").forEach { (mins, label) ->
+                            val selected = targetMinutes == mins
+                            val segColor by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                label = "mixDurSeg"
+                            )
+                            Surface(
+                                onClick = { targetMinutes = mins; savedToast = false },
+                                shape = RoundedCornerShape(12.dp),
+                                color = segColor,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 9.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
                 Text(
                     text = "Odak Modu",
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Row(
                     modifier = Modifier
@@ -2682,39 +3175,161 @@ fun AutonomousMixStudioHeader(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AutonomousFocusMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = focusMode == mode,
+                        val selected = focusMode == mode
+                        Surface(
                             onClick = { focusMode = mode; savedToast = false },
-                            label = { Text(mode.label) }
-                        )
+                            shape = RoundedCornerShape(SentupRadii.pill),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                        ) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
 
-                Text(
-                    text = "Tür Filtresi (ML)",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
+                // Collapsible Fine Tuning (Tracks per artist + ML Genre Filter)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showFineTuning = !showFineTuning }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    FilterChip(
-                        selected = selectedGenreName == null,
-                        onClick = { selectedGenreName = null; savedToast = false },
-                        label = { Text("Tümü") }
-                    )
-                    com.sentup.android.ml.GenreClassifierMlEngine.MusicGenre.entries.forEach { genre ->
-                        FilterChip(
-                            selected = selectedGenreName == genre.name,
-                            onClick = {
-                                selectedGenreName = if (selectedGenreName == genre.name) null else genre.name
-                                savedToast = false
-                            },
-                            label = { Text(genre.displayNameTr) }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "İnce Ayarlar",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
                         )
+                        Text(
+                            text = "$perArtistCount şarkı/sanatçı • ${selectedGenre?.displayNameTr ?: "Tüm Türler"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = if (showFineTuning) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                AnimatedVisibility(visible = showFineTuning) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val next = (perArtistCount - 5).coerceIn(1, 100)
+                                    perArtistCountText = next.toString()
+                                    savedToast = false
+                                },
+                                enabled = perArtistCount > 1,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "Azalt", modifier = Modifier.size(16.dp))
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                            ) {
+                                Text(
+                                    text = "$perArtistCount şarkı",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val next = (perArtistCount + 5).coerceIn(1, 100)
+                                    perArtistCountText = next.toString()
+                                    savedToast = false
+                                },
+                                enabled = perArtistCount < 100,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Artır", modifier = Modifier.size(16.dp))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(5, 10, 25, 50, 100).forEach { count ->
+                                    val sel = perArtistCount == count
+                                    Surface(
+                                        onClick = {
+                                            perArtistCountText = count.toString()
+                                            savedToast = false
+                                        },
+                                        shape = RoundedCornerShape(SentupRadii.pill),
+                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                                    ) {
+                                        Text(
+                                            text = "$count",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val allSel = selectedGenreName == null
+                            Surface(
+                                onClick = { selectedGenreName = null; savedToast = false },
+                                shape = RoundedCornerShape(SentupRadii.pill),
+                                color = if (allSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                            ) {
+                                Text(
+                                    text = "Tüm Türler",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (allSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (allSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                            com.sentup.android.ml.GenreClassifierMlEngine.MusicGenre.entries.forEach { genre ->
+                                val gSel = selectedGenreName == genre.name
+                                Surface(
+                                    onClick = {
+                                        selectedGenreName = if (gSel) null else genre.name
+                                        savedToast = false
+                                    },
+                                    shape = RoundedCornerShape(SentupRadii.pill),
+                                    color = if (gSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                                ) {
+                                    Text(
+                                        text = genre.displayNameTr,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (gSel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (gSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -2725,14 +3340,30 @@ fun AutonomousMixStudioHeader(
                         generateError = null
                         savedToast = false
                         scope.launch {
+                            val cleanPrompt = customPrompt.trim()
+                            val freshAnalysis = if (
+                                nliModelState is com.sentup.android.ml.ZeroShotMoodNliEngine.ModelState.Ready &&
+                                cleanPrompt.isNotBlank()
+                            ) {
+                                if (liveNliAnalysis?.prompt == cleanPrompt) {
+                                    liveNliAnalysis
+                                } else {
+                                    runCatching {
+                                        com.sentup.android.ml.ZeroShotMoodNliEngine.analyzeMoodPrompt(context, cleanPrompt)
+                                    }.getOrNull()?.also { liveNliAnalysis = it }
+                                }
+                            } else {
+                                null
+                            }
                             val fetched = runCatching {
                                 onGenerateOnlineMix(
-                                    customPrompt.trim(),
+                                    cleanPrompt,
                                     selectedGenre?.displayNameTr,
                                     focusMode.label,
                                     pickedArtists.toList(),
                                     desiredCount,
-                                    perArtistCount
+                                    perArtistCount,
+                                    freshAnalysis
                                 )
                             }.getOrDefault(emptyList())
                             val maxMerged = if (pickedArtists.isNotEmpty()) {
@@ -2750,7 +3381,9 @@ fun AutonomousMixStudioHeader(
                     },
                     enabled = !isGenerating,
                     shape = RoundedCornerShape(SentupRadii.pill),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
                 ) {
                     if (isGenerating) {
                         androidx.compose.material3.CircularProgressIndicator(

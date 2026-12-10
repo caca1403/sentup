@@ -65,9 +65,21 @@ internal object ChannelSortChips {
      */
     fun popularToken(options: List<ChannelSortOption>): String? {
         val withTokens = options.filter { it.token != null }
-        withTokens.firstOrNull { it.label.equals("Popular", ignoreCase = true) }
-            ?.let { return it.token }
+        withTokens.firstOrNull {
+            it.label.equals("Popular", ignoreCase = true) ||
+                it.label.equals("Popüler", ignoreCase = true) ||
+                it.label.equals("En popüler", ignoreCase = true)
+        }?.let { return it.token }
         return if (withTokens.size == 3) withTokens[1].token else null
+    }
+
+    fun oldestToken(options: List<ChannelSortOption>): String? {
+        val withTokens = options.filter { it.token != null }
+        withTokens.firstOrNull {
+            it.label.equals("Oldest", ignoreCase = true) ||
+                it.label.equals("En eski", ignoreCase = true)
+        }?.let { return it.token }
+        return if (withTokens.size == 3) withTokens[2].token else null
     }
 
     private fun collect(node: Any?, key: String, out: MutableList<JSONObject>) {

@@ -40,8 +40,8 @@ internal class WebApi(
                 .put("clientName", "WEB")
                 .put("clientVersion", WEB_VERSION)
                 .put("hl", apiHl())
-                .put("gl", http.contentRegion())
                 .apply {
+                    http.effectiveGl()?.let { put("gl", it) }
                     http.visitorIdentity.cachedOrSyncMint()?.let { put("visitorData", it) }
                 }
         )
@@ -56,6 +56,11 @@ internal class WebApi(
         session: YouTubeSession? = sessionManager.captureSession()
     ): String? {
         val currentSession = session?.let { sessionManager.currentSession(it) ?: return null }
+        val bodyVisitor = body.optJSONObject("context")
+            ?.optJSONObject("client")
+            ?.optString("visitorData")
+            ?.takeIf { it.isNotBlank() }
+        val visitor = bodyVisitor ?: http.visitorIdentity.cachedOrSyncMint()
         val builder = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
@@ -68,7 +73,7 @@ internal class WebApi(
             .addHeader("X-YouTube-Client-Name", "1")
             .addHeader("X-YouTube-Client-Version", WEB_VERSION)
 
-        http.visitorIdentity.cachedOrSyncMint()?.let { builder.addHeader("X-Goog-Visitor-Id", it) }
+        visitor?.let { builder.addHeader("X-Goog-Visitor-Id", it) }
 
         builder.authenticate(currentSession, "https://www.youtube.com")
 
@@ -126,8 +131,10 @@ internal class WebApi(
                         .put("clientName", "WEB")
                         .put("clientVersion", WEB_VERSION)
                         .put("hl", apiHl())
-                        .put("gl", http.contentRegion())
-                        .apply { visitorData?.let { put("visitorData", it) } }
+                        .apply {
+                            http.effectiveGl()?.let { put("gl", it) }
+                            visitorData?.let { put("visitorData", it) }
+                        }
                 )
             )
             .put("browseId", browseId)

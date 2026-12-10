@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.services.youtube.YoutubeService
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -20,7 +21,12 @@ import org.schabi.newpipe.extractor.stream.StreamExtractor
  * for each of its clients, so its refusal already says a new token will not
  * help.
  */
-internal class NewPipeAudio(val url: String?, val botChecked: Boolean = false)
+internal class NewPipeAudio(
+    val url: String?,
+    val botChecked: Boolean = false,
+    val geoBlocked: Boolean = false,
+    val failureReason: String? = null,
+)
 
 /** Whether a NewPipe extraction failed because YouTube asked it to prove it is not a bot. */
 internal fun Throwable.isNewPipeBotCheck(): Boolean =
@@ -40,6 +46,7 @@ internal fun Throwable.isNewPipeBotCheck(): Boolean =
 internal class NewPipeAudioSource(
     private val service: YoutubeService,
     private val detached: CoroutineScope,
+    private val prepareNewPipe: () -> Unit = {},
 ) {
     /**
      * An audio URL for playback, or none once [budgetMs] has passed.
@@ -123,6 +130,7 @@ internal class NewPipeAudioSource(
         pick: (StreamExtractor) -> String?,
     ): NewPipeAudio = withContext(Dispatchers.IO) {
         try {
+            prepareNewPipe()
             val extractor = service.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
             extractor.fetchPage()
             NewPipeAudio(pick(extractor))
@@ -130,9 +138,12 @@ internal class NewPipeAudioSource(
             // The budget expired or the caller went away: not an extraction
             // failure, and it must not be reported as one.
             throw e
+        } catch (e: GeographicRestrictionException) {
+            KLog.w(STREAM_TAG, "NewPipe geo-restricted $what videoId=$videoId: ${e.message}")
+            NewPipeAudio(url = null, geoBlocked = true, failureReason = e.message)
         } catch (e: Exception) {
             KLog.w(STREAM_TAG, "NewPipe $what failed videoId=$videoId: ${e.message}")
-            NewPipeAudio(url = null, botChecked = e.isNewPipeBotCheck())
+            NewPipeAudio(url = null, botChecked = e.isNewPipeBotCheck(), failureReason = e.message)
         }
     }
 }

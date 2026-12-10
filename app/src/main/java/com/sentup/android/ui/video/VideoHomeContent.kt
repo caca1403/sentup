@@ -461,62 +461,6 @@ fun VideoHomeContent(
                     )
                 }
 
-                // Filter chips, in the same pill language the Subscriptions
-                // filter row uses. The selected one wears the palette accent;
-                // a tap filters the rows below in place.
-                if (videoMode && !showOfflineDownloads) item(key = "feed_chips") {
-                    LazyRow(
-                        modifier = Modifier.padding(vertical = 2.dp),
-                        contentPadding = PaddingValues(horizontal = SentupGroup.inset),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        item {
-                            SentupActionPill(
-                                label = stringResource(R.string.filter_all),
-                                onClick = { feedChip = 0 },
-                                filled = feedChip == 0
-                            )
-                        }
-                        item {
-                            SentupActionPill(
-                                label = stringResource(R.string.topic_live),
-                                onClick = { feedChip = 1 },
-                                filled = feedChip == 1
-                            )
-                        }
-                        item {
-                            SentupActionPill(
-                                label = stringResource(R.string.vh_chip_unwatched),
-                                onClick = { feedChip = 2 },
-                                filled = feedChip == 2
-                            )
-                        }
-                        item {
-                            SentupActionPill(
-                                label = "Kısa (<10 dk)",
-                                onClick = { feedChip = 3 },
-                                filled = feedChip == 3
-                            )
-                        }
-                        item {
-                            SentupActionPill(
-                                label = "Uzun (20+ dk)",
-                                onClick = { feedChip = 4 },
-                                filled = feedChip == 4
-                            )
-                        }
-                        if (feedVideos.size > 1) {
-                            item {
-                                SentupActionPill(
-                                    label = "Rastgele Seç",
-                                    onClick = { openVideo(feedVideos.random()) },
-                                    filled = false
-                                )
-                            }
-                        }
-                    }
-                }
-                
                 if (videoMode && !showOfflineDownloads) item(key = "vh_command_center") {
                     VideoHomeCommandHeader(
                         rawVideos = videos,
@@ -565,7 +509,9 @@ fun VideoHomeContent(
                                     android.widget.Toast.LENGTH_SHORT
                                 ).show()
                             }
-                        }
+                        },
+                        feedChip = feedChip,
+                        onFeedChipChange = { feedChip = it }
                     )
                 }
 
@@ -677,24 +623,6 @@ fun VideoHomeContent(
                                 } else {
                                     Modifier
                                 }
-                            )
-                        }
-                        item(key = "vh_showcase_shelves") {
-                            VideoHomeShowcaseShelves(
-                                videos = feedVideos,
-                                onVideoClick = openVideo,
-                                onWatchLater = quickWatchLater,
-                                onEnqueueVideo = onEnqueueVideo?.let { enqueue ->
-                                    { video ->
-                                        enqueue(video, false)
-                                        android.widget.Toast.makeText(
-                                            chipContext,
-                                            "${video.title} • Sıraya eklendi",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                },
-                                onOpenChannel = { ref -> onOpenChannel?.invoke(ref) }
                             )
                         }
                     }

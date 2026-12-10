@@ -2,7 +2,6 @@ package com.sentup.android.ui.video
 
 import android.content.Context
 import com.sentup.android.data.CommentItem
-import com.sentup.android.data.VttCue
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -47,12 +46,6 @@ object VideoToolsEngine {
             if (q.isEmpty()) return@filter true
             c.text.lowercase().contains(q) || c.author.lowercase().contains(q)
         }
-    }
-
-    fun searchTranscriptCues(cues: List<VttCue>, query: String): List<VttCue> {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) return cues
-        return cues.filter { it.text.lowercase().contains(q) }
     }
 
     fun buildShareTimestampUrl(videoId: String, positionMs: Long): String {

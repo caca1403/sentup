@@ -20,7 +20,9 @@ data class ParsedYouTubeLink(
      */
     val channelRef: String? = null,
     /** True for music.youtube.com links. */
-    val isMusicLink: Boolean = false
+    val isMusicLink: Boolean = false,
+    /** True for youtube.com/shorts/<id> links. */
+    val isShort: Boolean = false
 )
 
 /**
@@ -140,7 +142,8 @@ object YouTubeLinkParser {
             videoId = videoId,
             playlistId = playlistId,
             channelRef = channelRef,
-            isMusicLink = host == "music.youtube.com"
+            isMusicLink = host == "music.youtube.com",
+            isShort = videoId != null && segments.firstOrNull().equals("shorts", ignoreCase = true)
         )
     }
 }

@@ -34,10 +34,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.FileUpload
@@ -46,6 +52,7 @@ import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +65,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,13 +85,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.sentup.android.data.ExploreFreshness
+import com.sentup.android.data.ExploreLength
+import com.sentup.android.data.ExploreList
+import com.sentup.android.data.ExploreShelf
+import com.sentup.android.data.ExploreShelfKind
 import com.sentup.android.data.SubscribedChannel
 import com.sentup.android.data.VideoItem
-import com.sentup.android.data.SubscriptionGroup
 import com.sentup.android.ui.components.ChannelRowSkeleton
 import com.sentup.android.ui.components.ExpressivePullToRefresh
 import com.sentup.android.ui.components.PredictiveBackStack
@@ -92,7 +106,10 @@ import com.sentup.android.ui.components.SearchEmptyState
 import com.sentup.android.ui.components.SearchField
 import com.sentup.android.ui.components.SkeletonList
 import com.sentup.android.ui.components.VideoCardSkeleton
+import com.sentup.android.ui.explore.ExploreViewModel
+import com.sentup.android.ui.explore.ModernExploreRulesSheet
 import com.sentup.android.ui.home.HomeViewModel
+import com.sentup.android.ui.theme.SentupGroupHeader
 import com.sentup.android.util.MatchField
 import com.sentup.android.util.fuzzyScore
 
@@ -134,6 +151,7 @@ fun SubscriptionsContent(
     onOpenChannel: ((String) -> Unit)? = null,
     contentPadding: PaddingValues,
     onManageSubscriptions: () -> Unit = {},
+    exploreViewModel: ExploreViewModel = viewModel(),
     /**
      * Hoisted by HomeScreen for the tab's root feed only. The channel list
      * keeps its own state: it is reached deliberately and popped with Back, so
@@ -156,8 +174,29 @@ fun SubscriptionsContent(
     val isChannelsLoading by viewModel.isSubscriptionsLoading.collectAsState()
     val isYouTubeConnected by viewModel.isYouTubeConnected.collectAsState()
     val localSubscriptions by viewModel.localSubscriptions.collectAsState()
-    val groups by viewModel.subscriptionGroups.collectAsState()
-    val selectedGroupId by viewModel.selectedGroupId.collectAsState()
+    val exploreLists by exploreViewModel.lists.collectAsState()
+    val selectedFolderId by exploreViewModel.selectedListId.collectAsState()
+    val exploreRules by exploreViewModel.rules.collectAsState()
+    val exploreShelves by exploreViewModel.shelves.collectAsState()
+    val exploreChannels by exploreViewModel.channels.collectAsState()
+    val isExploreLoading by exploreViewModel.isLoading.collectAsState()
+    val isExploreLoadingMore by exploreViewModel.isLoadingMore.collectAsState()
+    val exploreHasMore by exploreViewModel.hasMore.collectAsState()
+    val exploreHasLoaded by exploreViewModel.hasLoaded.collectAsState()
+    val exploreLoadFailed by exploreViewModel.loadFailed.collectAsState()
+    val selectedFolder = remember(exploreLists, selectedFolderId) {
+        selectedFolderId?.let { id -> exploreLists.firstOrNull { it.id == id } }
+    }
+    var showRulesSheet by rememberSaveable { mutableStateOf(false) }
+    var rulesSheetInitialTab by rememberSaveable { mutableStateOf(0) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var folderToRename by remember { mutableStateOf<ExploreList?>(null) }
+    var folderToDelete by remember { mutableStateOf<ExploreList?>(null) }
+    LaunchedEffect(selectedFolderId) {
+        if (selectedFolderId != null && !exploreHasLoaded && !isExploreLoading) {
+            exploreViewModel.load()
+        }
+    }
     val backgroundColor = MaterialTheme.colorScheme.background
 
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -243,13 +282,19 @@ fun SubscriptionsContent(
             })
     }
     val currentCanPageFeed by rememberUpdatedState(canPageFeed)
+    val isFolderMode by rememberUpdatedState(selectedFolderId != null)
+    val currentFolderCanPage by rememberUpdatedState(exploreHasMore && !isExploreLoadingMore)
     LaunchedEffect(feedListState) {
         snapshotFlow {
             val info = feedListState.layoutInfo
             (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
         }.collect { (lastVisible, totalCount) ->
-            if (currentCanPageFeed && totalCount > 0 && lastVisible >= totalCount - 5) {
-                viewModel.loadMoreSubscriptionFeed()
+            if (totalCount > 0 && lastVisible >= totalCount - 5) {
+                if (isFolderMode) {
+                    if (currentFolderCanPage) exploreViewModel.loadMore()
+                } else if (currentCanPageFeed) {
+                    viewModel.loadMoreSubscriptionFeed()
+                }
             }
         }
     }
@@ -265,7 +310,7 @@ fun SubscriptionsContent(
         listState = feedListState,
         videoCount = visibleFeed.size,
         postCount = feedPosts.size,
-        enabled = selectedChannelId == null && feedOptions.showPosts
+        enabled = selectedFolderId == null && selectedChannelId == null && feedOptions.showPosts
     )
 
     LaunchedEffect(channels, selectedChannelId) {
@@ -396,7 +441,7 @@ fun SubscriptionsContent(
 
     // Nothing followed anywhere is the only case that still blocks the tab -
     // and it offers importing as well as signing in.
-    if (!isYouTubeConnected && localSubscriptions.isEmpty()) {
+    if (!isYouTubeConnected && localSubscriptions.isEmpty() && exploreLists.isEmpty()) {
         SubscriptionsEmptyWall(
             onLoginClick = onLoginClick,
             onImportClick = onManageSubscriptions,
@@ -417,12 +462,92 @@ fun SubscriptionsContent(
             viewModel = viewModel,
             onDismiss = { saveTargetVideo = null },
             onEnqueue = onEnqueueVideo?.let { enqueue -> { next -> enqueue(video, next) } },
-            // No channel block offered here: hiding a channel the user
-            // deliberately follows, from the feed that exists to show it, is a
-            // contradiction. Unfollowing is the tool for that, and it is one
-            // tap away in the same tab.
-            allowBlockChannel = false,
+            allowBlockChannel = selectedFolderId != null,
             onOpenChannel = onOpenChannel
+        )
+    }
+
+    if (showRulesSheet) {
+        ModernExploreRulesSheet(
+            rules = exploreRules,
+            channels = exploreChannels,
+            matchingVideoCount = exploreShelves.sumOf { it.videos.size },
+            initialTab = rulesSheetInitialTab,
+            isOpenList = selectedFolderId != null,
+            onSearchChannels = { query -> exploreViewModel.searchChannels(query) },
+            onRulesChange = { updated -> exploreViewModel.updateRules(updated) },
+            onResetRules = { exploreViewModel.resetRules() },
+            onSaveOpenList = if (selectedFolderId != null) {
+                {
+                    exploreViewModel.saveToOpenList()
+                    showRulesSheet = false
+                }
+            } else null,
+            onSaveAsList = {
+                showCreateFolderDialog = true
+                showRulesSheet = false
+            },
+            onDismiss = {
+                showRulesSheet = false
+                if (selectedFolderId == null && !showCreateFolderDialog) {
+                    exploreViewModel.resetRules()
+                }
+            }
+        )
+    }
+
+    if (showCreateFolderDialog) {
+        FolderNameDialog(
+            title = stringResource(R.string.explore_save_as_list),
+            confirmLabel = stringResource(R.string.explore_save),
+            onConfirm = { name ->
+                exploreViewModel.saveAsList(name)
+                showCreateFolderDialog = false
+            },
+            onDismiss = {
+                showCreateFolderDialog = false
+                if (selectedFolderId == null) {
+                    exploreViewModel.resetRules()
+                }
+            }
+        )
+    }
+
+    folderToRename?.let { list ->
+        FolderNameDialog(
+            title = stringResource(R.string.explore_rename),
+            initialName = list.name,
+            confirmLabel = stringResource(R.string.explore_save),
+            onConfirm = { name ->
+                exploreViewModel.renameList(list.id, name)
+                folderToRename = null
+            },
+            onDismiss = { folderToRename = null }
+        )
+    }
+
+    folderToDelete?.let { list ->
+        AlertDialog(
+            onDismissRequest = { folderToDelete = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(32.dp),
+            title = { Text(list.name, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(stringResource(R.string.explore_delete) + ": ${list.name}?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        exploreViewModel.deleteList(list.id)
+                        folderToDelete = null
+                    }
+                ) { Text(stringResource(R.string.explore_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderToDelete = null }) {
+                    Text(stringResource(R.string.explore_cancel))
+                }
+            }
         )
     }
 
@@ -457,19 +582,23 @@ fun SubscriptionsContent(
             ExpressivePullToRefresh(
                 // As above: the pull spinner covers refreshes over existing
                 // videos, the skeleton covers the empty first load.
-                isRefreshing = if (selectedChannelId != null) {
-                    isSelectedChannelFeedLoading && selectedChannelFeed.isNotEmpty()
-                } else {
-                    isFeedLoading && feed.isNotEmpty()
+                isRefreshing = when {
+                    selectedFolderId != null -> isExploreLoading && exploreShelves.isNotEmpty()
+                    selectedChannelId != null -> isSelectedChannelFeedLoading && selectedChannelFeed.isNotEmpty()
+                    else -> isFeedLoading && feed.isNotEmpty()
                 },
                 onRefresh = {
-                    val selected = channels.firstOrNull { it.channelId == selectedChannelId }
-                    if (selected != null) {
-                        viewModel.loadSelectedChannelFeed(selected)
+                    if (selectedFolderId != null) {
+                        exploreViewModel.load(force = true)
                     } else {
-                        viewModel.refreshFeedPosts()
-                        viewModel.loadSubscriptionFeed(force = true)
-                        viewModel.loadSubscriptions(force = true)
+                        val selected = channels.firstOrNull { it.channelId == selectedChannelId }
+                        if (selected != null) {
+                            viewModel.loadSelectedChannelFeed(selected)
+                        } else {
+                            viewModel.refreshFeedPosts()
+                            viewModel.loadSubscriptionFeed(force = true)
+                            viewModel.loadSubscriptions(force = true)
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -515,6 +644,24 @@ fun SubscriptionsContent(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                IconButton(
+                                    onClick = {
+                                        if (selectedFolderId != null) {
+                                            rulesSheetInitialTab = 0
+                                        } else {
+                                            exploreViewModel.resetRules()
+                                            rulesSheetInitialTab = 2
+                                        }
+                                        showRulesSheet = true
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = stringResource(R.string.explore_filters),
+                                        tint = if (selectedFolderId != null) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 IconButton(onClick = onManageSubscriptions) {
                                     Icon(
                                         imageVector = Icons.Rounded.Settings,
@@ -526,36 +673,210 @@ fun SubscriptionsContent(
                         }
                     }
 
-                    // Group filter. Only shown once groups exist, so a user who
-                    // has never made one never sees a row of chrome that does
-                    // nothing.
-                    if (groups.isNotEmpty()) {
-                        item(key = "group-filter") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                item(key = "group-all") {
-                                    VideoSegmentPill(
-                                        label = stringResource(R.string.filter_all),
-                                        selected = selectedGroupId == null,
-                                        onClick = { viewModel.selectSubscriptionGroup(null) }
-                                    )
-                                }
-                                items(groups, key = { it.id }) { group ->
-                                    VideoSegmentPill(
-                                        label = group.name,
-                                        selected = selectedGroupId == group.id,
-                                        onClick = {
-                                            viewModel.selectSubscriptionGroup(
-                                                if (selectedGroupId == group.id) null else group.id
-                                            )
+                    item(key = "group-filter") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item(key = "group-all") {
+                                VideoSegmentPill(
+                                    label = stringResource(R.string.filter_all),
+                                    selected = selectedFolderId == null,
+                                    onClick = {
+                                        exploreViewModel.selectList(null)
+                                        viewModel.selectSubscriptionGroup(null)
+                                    }
+                                )
+                            }
+                            items(exploreLists, key = { it.id }) { folder ->
+                                VideoSegmentPill(
+                                    label = folder.name,
+                                    selected = selectedFolderId == folder.id,
+                                    onClick = {
+                                        if (selectedFolderId == folder.id) {
+                                            exploreViewModel.selectList(null)
+                                        } else {
+                                            selectedChannelId = null
+                                            viewModel.clearSelectedChannelFeed()
+                                            exploreViewModel.selectList(folder.id)
                                         }
-                                    )
-                                }
+                                    }
+                                )
+                            }
+                            item(key = "group-new") {
+                                SentupActionPill(
+                                    label = stringResource(R.string.explore_new_list),
+                                    onClick = {
+                                        exploreViewModel.selectList(null)
+                                        exploreViewModel.resetRules()
+                                        rulesSheetInitialTab = 2
+                                        showRulesSheet = true
+                                    },
+                                    icon = Icons.Rounded.Add
+                                )
                             }
                         }
                     }
+
+                    if (selectedFolderId != null) {
+                        item(key = "folder-controls") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SentupActionPill(
+                                    label = stringResource(R.string.explore_filters),
+                                    onClick = {
+                                        rulesSheetInitialTab = 0
+                                        showRulesSheet = true
+                                    },
+                                    filled = false,
+                                    icon = Icons.Rounded.Tune
+                                )
+                                if (exploreViewModel.isDirty()) {
+                                    SentupActionPill(
+                                        label = stringResource(R.string.explore_save),
+                                        onClick = { exploreViewModel.saveToOpenList() },
+                                        filled = true,
+                                        icon = Icons.Rounded.Check
+                                    )
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                selectedFolder?.let { folder ->
+                                    IconButton(onClick = { folderToRename = folder }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = stringResource(R.string.explore_rename),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { folderToDelete = folder }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = stringResource(R.string.explore_delete),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isExploreLoading && exploreShelves.isEmpty()) {
+                            item(key = "folder-loading") {
+                                SkeletonList(
+                                    count = 3,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                ) { alpha -> VideoCardSkeleton(alpha = alpha) }
+                            }
+                        } else if (exploreLoadFailed && exploreShelves.isEmpty()) {
+                            item(key = "folder-failed") {
+                                FeedEmptyState(
+                                    error = stringResource(R.string.explore_failed_title),
+                                    hasChannels = true,
+                                    isGroupFiltered = false,
+                                    onRetry = { exploreViewModel.load(force = true) },
+                                    onClearGroup = { exploreViewModel.selectList(null) },
+                                    onManage = onManageSubscriptions
+                                )
+                            }
+                        } else if (exploreShelves.isEmpty()) {
+                            item(key = "folder-empty") {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 32.dp, vertical = 40.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.explore_empty_title),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(Modifier.height(16.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            rulesSheetInitialTab = 2
+                                            showRulesSheet = true
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(stringResource(R.string.explore_filters))
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    TextButton(onClick = { exploreViewModel.selectList(null) }) {
+                                        Text(stringResource(R.string.show_all_channels))
+                                    }
+                                }
+                            }
+                        } else {
+                            exploreShelves.forEach { shelf ->
+                                if (shelf.kind != ExploreShelfKind.WHOLE) {
+                                    item(key = "folder_hdr_${shelf.id}") {
+                                        SentupGroupHeader(
+                                            text = folderShelfTitle(shelf),
+                                            subtitle = pluralStringResource(
+                                                R.plurals.explore_video_count,
+                                                shelf.videos.size,
+                                                shelf.videos.size
+                                            ),
+                                            modifier = if (shelf.kind == ExploreShelfKind.CHANNEL &&
+                                                shelf.channelNavigationReference != null &&
+                                                onOpenChannel != null
+                                            ) {
+                                                Modifier.clickable { onOpenChannel(shelf.channelNavigationReference!!) }
+                                            } else Modifier
+                                        )
+                                    }
+                                }
+                                videoListItems(
+                                    videos = shelf.videos,
+                                    layout = listLayout,
+                                    keyPrefix = "folder_${shelf.id}_"
+                                ) { video, cell ->
+                                    VideoCard(
+                                        video = video,
+                                        onClick = { onVideoClick(video) },
+                                        onLongClick = { onVideoLongPress(video) },
+                                        onOpenChannel = onOpenChannel,
+                                        modifier = cell
+                                    )
+                                }
+                            }
+                            if (isExploreLoadingMore) {
+                                item(key = "folder-loading-more") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        androidx.compose.material3.LoadingIndicator(
+                                            modifier = Modifier.size(36.dp),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            } else if (exploreHasMore) {
+                                item(key = "folder-load-more") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        OutlinedButton(onClick = { exploreViewModel.loadMore() }) {
+                                            Text(stringResource(R.string.explore_load_more))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
 
                     // "42 of 130 channels" during a device-local refresh. That
                     // refresh is one request per channel, so on a large list an
@@ -749,7 +1070,7 @@ fun SubscriptionsContent(
                             FeedEmptyState(
                                 error = feedError,
                                 hasChannels = channels.isNotEmpty(),
-                                isGroupFiltered = selectedGroupId != null,
+                                isGroupFiltered = false,
                                 onRetry = { viewModel.loadSubscriptionFeed(force = true) },
                                 onClearGroup = { viewModel.selectSubscriptionGroup(null) },
                                 onManage = onManageSubscriptions
@@ -760,7 +1081,7 @@ fun SubscriptionsContent(
                             FeedEmptyState(
                                 error = selectedChannelFeedError ?: stringResource(R.string.sc_no_uploads_match),
                                 hasChannels = true,
-                                isGroupFiltered = selectedGroupId != null,
+                                isGroupFiltered = false,
                                 onRetry = {
                                     val selected = channels.firstOrNull { it.channelId == selectedChannelId }
                                     if (selected != null && selectedChannelFeedError != null) {
@@ -828,6 +1149,7 @@ fun SubscriptionsContent(
                                 }
                             }
                         }
+                    }
                     }
 
                     item { Spacer(modifier = Modifier.height(32.dp)) }
@@ -1213,4 +1535,69 @@ private fun feedPeriodLabel(period: SubscriptionFeedPeriod): String = when (peri
 private fun feedOrderLabel(order: SubscriptionFeedOrder): String = when (order) {
     SubscriptionFeedOrder.NEWEST -> stringResource(R.string.sc_newest_first)
     SubscriptionFeedOrder.OLDEST -> stringResource(R.string.sc_oldest_first)
+}
+
+@Composable
+private fun folderShelfTitle(shelf: ExploreShelf): String = when (shelf.kind) {
+    ExploreShelfKind.WHOLE -> stringResource(R.string.explore_shelf_default)
+    ExploreShelfKind.CHANNEL -> shelf.channelName ?: stringResource(R.string.explore_shelf_unknown_channel)
+    ExploreShelfKind.DURATION -> when (shelf.band) {
+        ExploreLength.SHORT -> stringResource(R.string.explore_length_short)
+        ExploreLength.MEDIUM -> stringResource(R.string.explore_length_medium)
+        ExploreLength.LONG -> stringResource(R.string.explore_length_long)
+        ExploreLength.ANY, null -> stringResource(R.string.explore_shelf_other_length)
+    }
+    ExploreShelfKind.FRESHNESS -> when (shelf.age) {
+        ExploreFreshness.TODAY -> stringResource(R.string.explore_age_today)
+        ExploreFreshness.WEEK -> stringResource(R.string.explore_age_week)
+        ExploreFreshness.MONTH -> stringResource(R.string.explore_age_month)
+        ExploreFreshness.QUARTER -> stringResource(R.string.explore_age_quarter)
+        ExploreFreshness.ANY, null -> stringResource(R.string.explore_age_older)
+    }
+}
+
+@Composable
+private fun FolderNameDialog(
+    title: String,
+    confirmLabel: String,
+    initialName: String = "",
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    val clean = name.trim()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(32.dp),
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.explore_list_name)) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (clean.isNotEmpty()) onConfirm(clean)
+                    }
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = clean.isNotEmpty(),
+                onClick = { onConfirm(clean) }
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.explore_cancel))
+            }
+        }
+    )
 }

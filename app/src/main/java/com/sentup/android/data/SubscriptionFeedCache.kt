@@ -10,7 +10,12 @@ class SubscriptionFeedCache(context: Context) {
 
     private val appContext = context.applicationContext
 
-    data class Snapshot(val videos: List<VideoItem>, val fetchedAtMs: Long, val key: String)
+    data class Snapshot(
+        val videos: List<VideoItem>,
+        val fetchedAtMs: Long,
+        val key: String,
+        val continuation: String? = null,
+    )
 
     private fun file(): File =
         File(appContext.cacheDir, "subs_feed_${ProfileManager.activeProfileId(appContext)}.json")
@@ -35,11 +40,16 @@ class SubscriptionFeedCache(context: Context) {
                 publishedAtMs = o.optLong("publishedAt", 0L).takeIf { it > 0L }
             )
         }
-        Snapshot(videos, root.optLong("fetchedAt"), root.optString("key"))
+        Snapshot(
+            videos = videos,
+            fetchedAtMs = root.optLong("fetchedAt"),
+            key = root.optString("key"),
+            continuation = root.optString("continuation").takeIf { it.isNotBlank() },
+        )
     }.getOrNull()
 
     /** [key] identifies what the feed was built from (source + channels), so a changed set is never served stale. */
-    fun write(videos: List<VideoItem>, key: String) {
+    fun write(videos: List<VideoItem>, key: String, continuation: String? = null) {
         runCatching {
             val array = JSONArray()
             videos.forEach { v ->
@@ -58,7 +68,12 @@ class SubscriptionFeedCache(context: Context) {
                 })
             }
             file().writeText(
-                JSONObject().put("videos", array).put("fetchedAt", System.currentTimeMillis()).put("key", key).toString()
+                JSONObject()
+                    .put("videos", array)
+                    .put("fetchedAt", System.currentTimeMillis())
+                    .put("key", key)
+                    .apply { continuation?.let { put("continuation", it) } }
+                    .toString()
             )
         }
     }

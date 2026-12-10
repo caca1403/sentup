@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.StreamingService
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.StreamType
@@ -41,6 +42,7 @@ internal class VideoStreamResolver(
     private val youtubeService: StreamingService,
     private val onCaptions: (videoId: String, root: JSONObject) -> Unit,
     private val onResponse: (videoId: String, root: JSONObject) -> Unit,
+    private val prepareNewPipe: () -> Unit = {},
 ) {
     /**
      * The quality ladder of a video, and nothing else: no related videos or
@@ -120,6 +122,8 @@ internal class VideoStreamResolver(
         // video that reaches this far is already a failure being covered, and
         // the augmentation was the same visionOS call that just failed.
         var newPipeBotChecked = false
+        var newPipeGeoBlocked = false
+        var newPipeReason: String? = null
         try {
             val extracted = getVideoStreamsFromNewPipe(videoId)
             if (extracted.qualities.isNotEmpty()) {
@@ -132,6 +136,10 @@ internal class VideoStreamResolver(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: GeographicRestrictionException) {
+            newPipeGeoBlocked = true
+            newPipeReason = e.message
+            KLog.w(STREAM_TAG, "NewPipe geo-restricted for $videoId: ${e.message}")
         } catch (e: Exception) {
             newPipeBotChecked = e.isNewPipeBotCheck()
             KLog.w(
@@ -141,23 +149,37 @@ internal class VideoStreamResolver(
             )
         }
 
-        // Last resort: the ANDROID_VR -> IOS chain. Still useful for a
-        // client-specific edge case, but never the normal VOD path: ANDROID_VR
-        // URLs hit googlevideo's progressive byte ceiling on long videos even
-        // though /player succeeds, so the source starts and then dies part-way.
+        // Last resort: the ANDROID_VR -> IOS chain.
         try {
+            val fallback = playerSession.nativeFallbackDetailed(
+                videoId,
+                botCheckedAlready = newPipeBotChecked || direct.botChecked,
+            ) {
+                onResponse(videoId, it)
+            }
+            val qualities = fallback.answer?.let { parseQualitiesFromStreamingData(it.streamingData, includeHdr) }.orEmpty()
+            if (qualities.isNotEmpty()) {
+                return@withContext VideoStreamResult(qualities)
+            }
+            val geoBlocked = fallback.isGeoBlocked || direct.isGeoBlocked || newPipeGeoBlocked
+            val botChecked = !geoBlocked && (fallback.botChecked || direct.botChecked || newPipeBotChecked)
+            val reason = fallback.failureReason ?: direct.failureReason ?: newPipeReason
             VideoStreamResult(
-                getVideoQualitiesFromInnerTube(
-                    videoId,
-                    includeHdr,
-                    newPipeBotChecked || direct.botChecked,
-                )
+                qualities = emptyList(),
+                failureReason = reason,
+                isGeoBlocked = geoBlocked,
+                isBotChecked = botChecked,
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             KLog.e(STREAM_TAG, "Error getting video stream qualities", e)
-            VideoStreamResult(emptyList())
+            VideoStreamResult(
+                qualities = emptyList(),
+                failureReason = direct.failureReason ?: newPipeReason,
+                isGeoBlocked = direct.isGeoBlocked || newPipeGeoBlocked,
+                isBotChecked = direct.botChecked || newPipeBotChecked,
+            )
         }
     }
 
@@ -192,6 +214,7 @@ internal class VideoStreamResolver(
      * before the first frame.
      */
     private fun getVideoStreamsFromNewPipe(videoId: String): VideoStreamResult {
+        prepareNewPipe()
         val extractor = youtubeService.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
         extractor.fetchPage()
 

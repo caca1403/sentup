@@ -2,6 +2,7 @@ package com.sentup.android.data.stream
 
 import android.content.Context
 import com.sentup.android.data.DownloadAudioFormat
+import com.sentup.android.data.StreamResolutionException
 import com.sentup.android.data.ThemePreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,8 +27,14 @@ internal class SongStreams(
     suspend fun getStreamUrl(videoId: String): Result<String> =
         when (val resolution = audioStreams.forPlayback(videoId, currentAudioPreference())) {
             is AudioResolution.Resolved -> Result.success(resolution.url)
-            AudioResolution.Unresolved ->
-                Result.failure(Exception("No audio stream found for $videoId"))
+            is AudioResolution.Unresolved ->
+                Result.failure(
+                    StreamResolutionException(
+                        message = resolution.failureReason ?: "No audio stream found for $videoId",
+                        isBotCheck = resolution.isBotChecked,
+                        isGeoBlocked = resolution.isGeoBlocked,
+                    )
+                )
         }
 
     /** The per-network music quality setting, read fresh for each resolution. */
@@ -54,8 +61,14 @@ internal class SongStreams(
         val smallest = wanted == ThemePreferences.DOWNLOAD_MUSIC_QUALITY_SAVER
         return when (val resolution = audioStreams.forDownload(videoId, smallest)) {
             is AudioResolution.Resolved -> Result.success(resolution.url)
-            AudioResolution.Unresolved ->
-                Result.failure(Exception("No AAC/M4A audio stream found for $videoId"))
+            is AudioResolution.Unresolved ->
+                Result.failure(
+                    StreamResolutionException(
+                        message = resolution.failureReason ?: "No AAC/M4A audio stream found for $videoId",
+                        isBotCheck = resolution.isBotChecked,
+                        isGeoBlocked = resolution.isGeoBlocked,
+                    )
+                )
         }
     }
 

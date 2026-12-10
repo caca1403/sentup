@@ -257,10 +257,12 @@ data class ExploreRules(
      * makes a list hand-edited with a channel's name do something sensible.
      */
     private fun matchesChannel(video: VideoItem): Boolean {
-        val channelId = video.channelId?.takeIf { it.isNotBlank() }
-        return channelIds.any { wanted ->
-            if (channelId != null) wanted == channelId
-            else video.channelName.equals(wanted, ignoreCase = true)
+        val channelId = video.channelId?.trim()?.takeIf { it.isNotBlank() }
+        val channelName = video.channelName.trim()
+        return channelIds.any { raw ->
+            val wanted = raw.trim()
+            (channelId != null && wanted == channelId) ||
+                (channelName.isNotBlank() && channelName.equals(wanted, ignoreCase = true))
         }
     }
 
@@ -289,7 +291,7 @@ data class ExploreRules(
     companion object {
         const val DEFAULT_PER_SHELF_LIMIT = 12
         const val MIN_PER_SHELF_LIMIT = 3
-        const val MAX_PER_SHELF_LIMIT = 50
+        const val MAX_PER_SHELF_LIMIT = 200
 
         /**
          * Rules out of stored JSON, falling back to the defaults field by field.

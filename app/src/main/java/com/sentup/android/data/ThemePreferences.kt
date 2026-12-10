@@ -16,23 +16,11 @@ enum class VideoHomeDestination(val tabId: Int, val storageId: String) {
     LIBRARY(3, "library"),
 
     /**
-     * Sentüp's own discovery surface: shelves built from the feeds this device
-     * already has, arranged by rules the user writes.
-     *
-     * Added last, and **tab id 4 rather than inserted**, for the reason the enum
-     * exists: ids are stored, so a destination that took an existing one's id
-     * would silently become a different screen for everyone who had already
-     * chosen where it goes.
-     */
-    EXPLORE(4, "explore"),
-
-    /**
      * The Shorts swipe player as its own destination. Tapping it opens the
      * full-screen swipe feed directly; when the feed closes, the tab keeps a
      * plain grid of the same items.
      *
-     * Id 5 for the same reason EXPLORE took 4: stored ids are frozen, so a new
-     * destination appends and never shifts.
+     * Id 5 kept stable: stored ids are frozen, so a new destination never shifts.
      */
     SHORTS(5, "shorts");
 
@@ -713,7 +701,7 @@ class ThemePreferences(context: Context) {
          * stored set is the authority again.
          */
         private val DESTINATIONS_ADDED_AFTER_KNOWN_KEY =
-            setOf(VideoHomeDestination.EXPLORE, VideoHomeDestination.SHORTS)
+            setOf(VideoHomeDestination.SHORTS)
         private const val KEY_PLAYER_STYLE = "player_style"
         private const val KEY_SAVE_VIDEO_HISTORY = "save_video_history"
         private const val KEY_SAVE_MUSIC_HISTORY = "save_music_history"
@@ -786,10 +774,16 @@ class ThemePreferences(context: Context) {
          * are ranked by the account and do not move with it.
          */
         fun resolveContentRegion(context: Context): String {
-            val chosen = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_CONTENT_REGION, "").orEmpty()
-            if (chosen.length == 2) return chosen
+            val chosen = explicitContentRegion(context)
+            if (chosen != null) return chosen
             return deviceRegion() ?: "US"
+        }
+
+        /** Explicit user-selected 2-letter region from Settings, or null when Automatic. */
+        fun explicitContentRegion(context: Context): String? {
+            val chosen = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_CONTENT_REGION, "").orEmpty().uppercase()
+            return chosen.takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } }
         }
 
         /** The device's country as an ISO alpha-2 code, or null when it has none. */

@@ -71,7 +71,8 @@ data class VideoItem(
     /** Last playback position as a fraction; null means no progress was supplied. */
     val watchedProgress: Float? = null,
     /** Snapshot time used to choose between local playback and refreshed account history. */
-    val watchProgressUpdatedAtMs: Long = 0L
+    val watchProgressUpdatedAtMs: Long = 0L,
+    val isShort: Boolean = false
 ) {
     /**
      * Destination understood by the channel screen.
@@ -142,7 +143,8 @@ data class VideoItem(
             uploadedDate: String? = null,
             isLive: Boolean = false,
             description: String? = null,
-            subscriberCount: String? = null
+            subscriberCount: String? = null,
+            isShort: Boolean = false
         ): VideoItem = VideoItem(
             videoId = videoId,
             title = title,
@@ -155,7 +157,8 @@ data class VideoItem(
             uploadedDate = uploadedDate,
             isLive = isLive,
             description = description,
-            subscriberCount = subscriberCount
+            subscriberCount = subscriberCount,
+            isShort = isShort
         )
 
         /**
@@ -191,21 +194,23 @@ data class VideoItem(
             if (text.isNullOrBlank()) return null
             val match = RELATIVE_TIME.find(text) ?: return null
             val value = match.groupValues[1].toLongOrNull() ?: return null
-            val unitSeconds = when (match.groupValues[2].lowercase()) {
-                "second" -> 1L
-                "minute" -> 60L
-                "hour" -> 3_600L
-                "day" -> 86_400L
-                "week" -> 604_800L
-                "month" -> 2_592_000L
-                "year" -> 31_536_000L
+            val unitSeconds = when (match.groupValues[2].lowercase(java.util.Locale.ROOT)) {
+                "second", "s", "saniye", "sn" -> 1L
+                "minute", "m", "dakika", "dk" -> 60L
+                "hour", "h", "saat", "sa" -> 3_600L
+                "day", "d", "gün" -> 86_400L
+                "week", "w", "hafta" -> 604_800L
+                "month", "mo", "ay" -> 2_592_000L
+                "year", "y", "yıl" -> 31_536_000L
                 else -> return null
             }
             return nowMs - value * unitSeconds * 1000
         }
 
-        private val RELATIVE_TIME =
-            Regex("""(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago""", RegexOption.IGNORE_CASE)
+        private val RELATIVE_TIME = Regex(
+            """(\d+)\s*(second|minute|hour|day|week|month|year|mo|s|m|h|d|w|y|saniye|sn|dakika|dk|saat|sa|gün|hafta|ay|yıl)s?\.?\s+(?:ago|önce)""",
+            RegexOption.IGNORE_CASE
+        )
 
         /**
          * Formats view count to human-readable format.
@@ -445,14 +450,10 @@ data class VideoSeekPreviewFrame(
 data class VideoStreamResult(
     val qualities: List<VideoQuality>,
     val seekPreview: VideoSeekPreview? = null,
-    /**
-     * The soundtracks a viewer can switch between: the original plus YouTube's
-     * dubs. Empty when there is only one, which is most videos. Every quality
-     * above still carries the original in [VideoQuality.audioUrl]; a chosen
-     * dub replaces that URL when the source is built, so the ladder and the
-     * soundtrack stay independent choices.
-     */
     val audioTracks: List<YouTubeAudioTrack> = emptyList(),
+    val failureReason: String? = null,
+    val isGeoBlocked: Boolean = false,
+    val isBotChecked: Boolean = false,
 )
 
 /** What YouTube says a soundtrack is, from the `acont` entry of its xtags. */
@@ -547,7 +548,8 @@ data class CaptionTrack(
  */
 data class VideoFeedPage(
     val videos: List<VideoItem>,
-    val continuation: String? = null
+    val continuation: String? = null,
+    val shorts: List<ShortsItem> = emptyList()
 )
 
 /**

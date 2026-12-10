@@ -59,7 +59,8 @@ object ExploreEngine {
         rules: ExploreRules,
         nowMs: Long,
         watchedIds: Set<String>,
-        random: Random = Random.Default
+        random: Random = Random.Default,
+        extraPerShelf: Int = 0
     ): List<ExploreShelf> {
         if (videos.isEmpty()) return emptyList()
 
@@ -69,21 +70,26 @@ object ExploreEngine {
             .filter { rules.accepts(it, nowMs, watchedIds) }
         if (kept.isEmpty()) return emptyList()
 
-        val limit = rules.perShelfLimit.coerceIn(
+        val baseLimit = rules.perShelfLimit.coerceIn(
             ExploreRules.MIN_PER_SHELF_LIMIT,
             ExploreRules.MAX_PER_SHELF_LIMIT
         )
+        val limit = if (extraPerShelf > 0) {
+            (baseLimit + extraPerShelf).coerceAtMost(MAX_EXPANDED_ITEMS)
+        } else {
+            baseLimit
+        }
 
         val shelves = when (rules.grouping) {
             ExploreGrouping.NONE -> listOf(
                 shelf(
                     id = "whole",
                     kind = ExploreShelfKind.WHOLE,
-                    videos = sort(kept, rules.sort, random).take(limit)
+                    videos = sort(kept, rules.sort, nowMs, random).take(limit)
                 )
             )
 
-            ExploreGrouping.CHANNEL -> groupByChannel(kept, rules.sort, limit, random)
+            ExploreGrouping.CHANNEL -> groupByChannel(kept, rules.sort, limit, nowMs, random)
 
             ExploreGrouping.DURATION -> ExploreLength.entries
                 .filter { it != ExploreLength.ANY }
@@ -91,7 +97,7 @@ object ExploreEngine {
                     shelf(
                         id = "len_${band.id}",
                         kind = ExploreShelfKind.DURATION,
-                        videos = sort(kept.filter { it.matchesBand(band) }, rules.sort, random).take(limit),
+                        videos = sort(kept.filter { it.matchesBand(band) }, rules.sort, nowMs, random).take(limit),
                         band = band
                     )
                 } + shelf(
@@ -102,7 +108,7 @@ object ExploreEngine {
                     // has already dropped them - so this only appears when the
                     // length filter is [ExploreLength.ANY], and then it is a
                     // real shelf rather than a hole.
-                    videos = sort(kept.filter { !it.matchesAnyBand() }, rules.sort, random).take(limit),
+                    videos = sort(kept.filter { !it.matchesAnyBand() }, rules.sort, nowMs, random).take(limit),
                     band = null
                 )
 
@@ -112,13 +118,13 @@ object ExploreEngine {
                     shelf(
                         id = "age_${band.id}",
                         kind = ExploreShelfKind.FRESHNESS,
-                        videos = sort(kept.filter { ageBandOf(it, nowMs) == band }, rules.sort, random).take(limit),
+                        videos = sort(kept.filter { ageBandOf(it, nowMs) == band }, rules.sort, nowMs, random).take(limit),
                         age = band
                     )
                 } + shelf(
                     id = "age_other",
                     kind = ExploreShelfKind.FRESHNESS,
-                    videos = sort(kept.filter { ageBandOf(it, nowMs) == ExploreFreshness.ANY }, rules.sort, random).take(limit),
+                    videos = sort(kept.filter { ageBandOf(it, nowMs) == ExploreFreshness.ANY }, rules.sort, nowMs, random).take(limit),
                     age = ExploreFreshness.ANY
                 )
         }
@@ -127,6 +133,9 @@ object ExploreEngine {
 
     /** How many grouped shelves one list may draw. */
     const val MAX_SHELVES = 40
+
+    /** Hard ceiling when paging a single shelf past [ExploreRules.MAX_PER_SHELF_LIMIT]. */
+    const val MAX_EXPANDED_ITEMS = 500
 
     /**
      * One shelf per channel, each capped, ordered by the channel's newest
@@ -141,6 +150,7 @@ object ExploreEngine {
         videos: List<VideoItem>,
         sort: ExploreSort,
         limit: Int,
+        nowMs: Long,
         random: Random
     ): List<ExploreShelf> {
         val grouped = videos.groupBy { it.channelId?.takeIf { id -> id.isNotBlank() } ?: it.channelName }
@@ -148,7 +158,7 @@ object ExploreEngine {
             shelf(
                 id = "ch_$key",
                 kind = ExploreShelfKind.CHANNEL,
-                videos = sort(group, sort, random).take(limit),
+                videos = sort(group, sort, nowMs, random).take(limit),
                 // The grouping key is the id whenever the video carries one,
                 // which is nearly always - so the display name is read off the
                 // group itself, and the key is only the fallback for a shelf
@@ -159,13 +169,16 @@ object ExploreEngine {
             )
         }
         return shelves.sortedWith(
-            compareByDescending<ExploreShelf> { newestTimestamp(it) }
+            compareByDescending<ExploreShelf> { newestTimestamp(it, nowMs) }
                 .thenBy { it.channelName?.lowercase() ?: "" }
         )
     }
 
-    private fun newestTimestamp(shelf: ExploreShelf): Long =
-        shelf.videos.maxOfOrNull { it.publishedAtMs ?: 0L } ?: 0L
+    private fun newestTimestamp(shelf: ExploreShelf, nowMs: Long): Long =
+        shelf.videos.maxOfOrNull { effectivePublishedAtMs(it, nowMs) ?: 0L } ?: 0L
+
+    fun effectivePublishedAtMs(video: VideoItem, nowMs: Long = System.currentTimeMillis()): Long? =
+        video.publishedAtMs ?: VideoItem.parseRelativeTime(video.uploadedDate, nowMs)
 
     /** Dropped when the list came back empty, so no caller has to check. */
     private fun shelf(
@@ -188,6 +201,9 @@ object ExploreEngine {
         age = age
     )
 
+    fun sort(videos: List<VideoItem>, sort: ExploreSort, random: Random): List<VideoItem> =
+        sort(videos, sort, System.currentTimeMillis(), random)
+
     /**
      * Order inside a shelf.
      *
@@ -196,62 +212,59 @@ object ExploreEngine {
      * order never depends on which item happened to arrive first. `sortedBy`
      * is stable, so equal keys keep the source order.
      */
-    fun sort(videos: List<VideoItem>, sort: ExploreSort, random: Random): List<VideoItem> =
+    fun sort(
+        videos: List<VideoItem>,
+        sort: ExploreSort,
+        nowMs: Long,
+        random: Random
+    ): List<VideoItem> =
         when (sort) {
             ExploreSort.NEWEST -> videos.sortedWith(
-                compareByDescending<VideoItem> { it.publishedAtMs ?: 0L }.thenByDescending { it.videoId }
+                compareByDescending<VideoItem> { effectivePublishedAtMs(it, nowMs) ?: 0L }
+                    .thenByDescending { it.videoId }
             )
 
             ExploreSort.OLDEST -> videos.sortedWith(
-                compareBy<VideoItem> { it.publishedAtMs ?: Long.MAX_VALUE }.thenBy { it.videoId }
+                compareBy<VideoItem> { effectivePublishedAtMs(it, nowMs) ?: Long.MAX_VALUE }
+                    .thenBy { it.videoId }
             )
 
             ExploreSort.MOST_VIEWED -> videos.sortedWith(
                 compareByDescending<VideoItem> { parseViewCount(it.viewCount) ?: -1L }
-                    .thenByDescending { it.publishedAtMs ?: 0L }
+                    .thenByDescending { effectivePublishedAtMs(it, nowMs) ?: 0L }
             )
 
             ExploreSort.QUICKEST -> videos.sortedWith(
                 compareBy<VideoItem> { if (it.isLive) Long.MAX_VALUE else it.duration }
-                    .thenByDescending { it.publishedAtMs ?: 0L }
+                    .thenByDescending { effectivePublishedAtMs(it, nowMs) ?: 0L }
             )
 
             ExploreSort.LONGEST -> videos.sortedWith(
                 compareByDescending<VideoItem> { if (it.isLive) 0L else it.duration }
-                    .thenByDescending { it.publishedAtMs ?: 0L }
+                    .thenByDescending { effectivePublishedAtMs(it, nowMs) ?: 0L }
             )
 
             ExploreSort.SHUFFLED -> videos.shuffled(random)
         }
 
-    /**
-     * A view count as a number, out of the text YouTube and Sentüp both write.
-     *
-     * `VideoItem.viewCount` is prose ("1.2M views", "345,678 views"), and it is
-     * formatted with the device's locale - so the same value arrives as "1.2M"
-     * on one phone and "1,2M" on another. Both separators are therefore read,
-     * and which one is the decimal point is decided by the group after it: a
-     * trailing group of exactly three digits is a thousands separator
-     * ("1.234" is one thousand two hundred), anything else is a decimal
-     * ("1,2" is one point two). Null when there is no number at all, which the
-     * view-count order treats as the smallest rather than as zero-because-known.
-     *
-     * Only one decimal digit is read, which is all either source ever writes
-     * (`VideoItem.formatViewCount` produces exactly one, and so does YouTube).
-     */
     fun parseViewCount(text: String?): Long? {
         if (text.isNullOrBlank()) return null
         val match = VIEW_COUNT.find(text) ?: return null
         val parts = splitNumber(match.groupValues[1]) ?: return null
-        val scale = when (match.groupValues[2].uppercase()) {
-            "K" -> 1_000L
-            "M" -> 1_000_000L
-            "B" -> 1_000_000_000L
+        val suffix = match.groupValues[2].uppercase(java.util.Locale.ROOT)
+        val isTurkishViews = suffix == "B" && (
+            text.contains("görüntülenme", ignoreCase = true) ||
+                text.contains("izlenme", ignoreCase = true) ||
+                text.contains("izliyor", ignoreCase = true) ||
+                match.groupValues[0].contains(Regex("""\s+B\b""", RegexOption.IGNORE_CASE))
+            )
+        val scale = when (suffix) {
+            "K", "BİN", "BIN" -> 1_000L
+            "M", "MN", "MİLYON", "MILYON" -> 1_000_000L
+            "MR", "MİLYAR", "MILYAR" -> 1_000_000_000L
+            "B" -> if (isTurkishViews) 1_000L else 1_000_000_000L
             else -> 1L
         }
-        // The suffix is folded in here rather than applied to a rounded value:
-        // 1.2M is 1_200_000, not the 12_000_000 that rounding 1.2 to 12 first
-        // would produce.
         return parts.whole * scale + parts.tenths * scale / 10L
     }
 
@@ -284,7 +297,10 @@ object ExploreEngine {
     /** A number as [whole] units and one [tenths] digit. */
     private data class NumberParts(val whole: Long, val tenths: Long)
 
-    private val VIEW_COUNT = Regex("""([\d][\d.,\s]*)\s*([KMB])?""", RegexOption.IGNORE_CASE)
+    private val VIEW_COUNT = Regex(
+        """([\d][\d.,\s]*)\s*(?:(milyar|milyon|bin|Mn|Mr|[KMB])(?![\p{L}\p{N}]))?""",
+        RegexOption.IGNORE_CASE
+    )
 
     private fun VideoItem.matchesBand(band: ExploreLength): Boolean =
         band.matches(duration, isLive)
@@ -293,5 +309,5 @@ object ExploreEngine {
         ExploreLength.entries.any { it != ExploreLength.ANY && it.matches(duration, isLive) }
 
     private fun ageBandOf(video: VideoItem, nowMs: Long): ExploreFreshness =
-        ExploreFreshness.bandOf(video.publishedAtMs ?: VideoItem.parseRelativeTime(video.uploadedDate, nowMs), nowMs)
+        ExploreFreshness.bandOf(effectivePublishedAtMs(video, nowMs), nowMs)
 }

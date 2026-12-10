@@ -23,12 +23,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.PathParser
 import com.sentup.android.MainActivity
 import com.sentup.android.R
 import com.sentup.android.data.SavedIconStyle
@@ -58,14 +57,14 @@ enum class AppIcon(
         aliasName = "MainActivityDefault",
         titleRes = R.string.app_icon_classic,
         descRes = R.string.app_icon_classic_desc,
-        blobColor = Color(0xFF372DA9),
-        noteColor = Color(0xFFDAD8CD),
-        flagColor = Color(0xFFDAD8CC),
+        blobColor = Color(0xFF4CAF50),
+        noteColor = Color(0xFFE8F5E9),
+        flagColor = Color(0xFFC8E6C9),
         dotColor = Color(0xFF98EB41),
-        dark1 = Color(0xFF202265),
-        dark2 = Color(0xFF191346),
-        dark3 = Color(0xFF1F3263),
-        bgColor = Color(0xFF16133D),
+        dark1 = Color(0xFF0A2E12),
+        dark2 = Color(0xFF07220C),
+        dark3 = Color(0xFF0E3B18),
+        bgColor = Color(0xFF051A08),
         previewForegroundRes = R.drawable.ic_launcher_foreground,
         previewBackgroundRes = R.drawable.ic_launcher_background
     ),
@@ -499,12 +498,6 @@ fun SentupAppIcon(
     )
 
     val finalBody = if (animateColors) animBody else noteColor
-    val finalLid = if (animateColors) animLid else flagColor
-    val finalAccent = if (animateColors) animAccent else blobColor
-
-    val tubePath = remember { PathParser.createPathFromPathData(SentupIconPaths.TUBE).asComposePath() }
-    val lidPath = remember { PathParser.createPathFromPathData(SentupIconPaths.LID).asComposePath() }
-    val playPath = remember { PathParser.createPathFromPathData(SentupIconPaths.PLAY).asComposePath() }
 
     val containerMod = if (containerColor != null) {
         modifier
@@ -527,9 +520,14 @@ fun SentupAppIcon(
                 translate(offsetX, offsetY)
                 scale(scaleFactor, scaleFactor, Offset.Zero)
             }) {
-                drawPath(tubePath, finalBody)
-                drawPath(lidPath, finalLid)
-                drawPath(playPath, finalAccent)
+                // Sentüp 5-bar rounded equalizer matching ic_launcher_foreground*.xml (centered at x=54)
+                val barColor = finalBody
+                val strokeWidth = 7f
+                drawLine(barColor, Offset(28f, 45f), Offset(28f, 63f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                drawLine(barColor, Offset(41f, 39f), Offset(41f, 69f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                drawLine(barColor, Offset(54f, 33f), Offset(54f, 75f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                drawLine(barColor, Offset(67f, 39f), Offset(67f, 69f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                drawLine(barColor, Offset(80f, 45f), Offset(80f, 63f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
             }
         }
     }

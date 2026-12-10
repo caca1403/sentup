@@ -132,8 +132,9 @@ private val FEED_PAGE_MAX_WIDTH = 940.dp
 /** The hero panel's height: tall enough for cover, scrim and a control row. */
 private val FEED_HERO_HEIGHT = 256.dp
 
-/** Cover edge inside a rail tile; the card wraps it with its own padding. */
-private val FEED_TILE_COVER = 126.dp
+/** Cover edge inside a rail tile; all music home rail cards share one unified editorial poster size. */
+private val FEED_TILE_COVER = 144.dp
+private val FEED_TILE_HEIGHT = 178.dp
 
 /** The feature's cover: bigger than a rail tile, smaller than the hero. */
 private val FEED_FEATURE_COVER = 138.dp
@@ -2319,7 +2320,7 @@ private fun FeedMixesShelf(
     }
 }
 
-/** A generated mix's tile: a 2×2 collage of real covers, its name, its reason. */
+/** A generated mix's tile: a borderless 2×2 collage poster, shuffle pill, and title overlay. */
 @Composable
 private fun FeedMixTile(
     title: String,
@@ -2329,74 +2330,80 @@ private fun FeedMixTile(
     onLongClick: (() -> Unit)?
 ) {
     val scheme = MaterialTheme.colorScheme
-    Column(
+    Box(
         modifier = Modifier
+            .width(FEED_TILE_COVER)
+            .height(FEED_TILE_HEIGHT)
+            .clip(RoundedCornerShape(22.dp))
             .feedPress(onClick = onClick, onLongClick = onLongClick)
-            .sentupCard(
-                shape = RoundedCornerShape(SentupRadii.tile),
-                elevation = 1,
-                tinted = false
-            )
-            .padding(8.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(FEED_TILE_COVER)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(scheme.primaryContainer, scheme.tertiaryContainer)
-                    )
+            .background(
+                Brush.linearGradient(
+                    listOf(scheme.primaryContainer, scheme.tertiaryContainer)
                 )
-        ) {
-            if (covers.size >= 4) {
-                Column {
-                    Row {
-                        FeedCoverImage(model = covers[0], modifier = Modifier.size(FEED_TILE_COVER / 2))
-                        FeedCoverImage(model = covers[1], modifier = Modifier.size(FEED_TILE_COVER / 2))
-                    }
-                    Row {
-                        FeedCoverImage(model = covers[2], modifier = Modifier.size(FEED_TILE_COVER / 2))
-                        FeedCoverImage(model = covers[3], modifier = Modifier.size(FEED_TILE_COVER / 2))
-                    }
+            )
+    ) {
+        if (covers.size >= 4) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    FeedCoverImage(model = covers[0], modifier = Modifier.weight(1f).fillMaxSize())
+                    FeedCoverImage(model = covers[1], modifier = Modifier.weight(1f).fillMaxSize())
+                }
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    FeedCoverImage(model = covers[2], modifier = Modifier.weight(1f).fillMaxSize())
+                    FeedCoverImage(model = covers[3], modifier = Modifier.weight(1f).fillMaxSize())
                 }
             }
-            // The shuffle glyph keeps the tile reading as a mix even when the
-            // collage is complete; it rides a scrim so it survives any cover.
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(Color.Black.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shuffle,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
         }
-        Spacer(Modifier.height(9.dp))
-        Text(
-            text = title,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(FEED_TILE_COVER)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.08f),
+                        0.45f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.88f)
+                    )
+                )
         )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = reason,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(FEED_TILE_COVER)
-        )
-        Spacer(Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(10.dp)
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.48f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Shuffle,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -2462,10 +2469,9 @@ private fun FeedSongTile(
 }
 
 /**
- * The shelf tile, shared by songs, albums and playlists: a card of
- * [SentupRadii.tile] corners with the cover sunk into it and two lines of
- * caption on the card's own surface - white on a scrim would be a lottery
- * across a hundred different covers.
+ * Unified borderless editorial poster tile shared across songs, albums, and playlists on
+ * the Music Home feed.Eliminates inconsistent outer box borders by rendering full-bleed
+ * artwork, a smooth bottom scrim, clean white typography, and a frosted play pill.
  */
 @Composable
 private fun FeedArtworkTile(
@@ -2475,44 +2481,65 @@ private fun FeedArtworkTile(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?
 ) {
-    Column(
+    Box(
         modifier = Modifier
+            .width(FEED_TILE_COVER)
+            .height(FEED_TILE_HEIGHT)
+            .clip(RoundedCornerShape(22.dp))
             .feedPress(onClick = onClick, onLongClick = onLongClick)
-            .sentupCard(
-                shape = RoundedCornerShape(SentupRadii.tile),
-                elevation = 1,
-                tinted = false
-            )
-            .padding(8.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
     ) {
+        FeedCoverImage(model = cover, modifier = Modifier.matchParentSize())
         Box(
             modifier = Modifier
-                .size(FEED_TILE_COVER)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.42f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.88f)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(10.dp)
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.44f)),
+            contentAlignment = Alignment.Center
         ) {
-            FeedCoverImage(model = cover, modifier = Modifier.matchParentSize())
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
         }
-        Spacer(Modifier.height(9.dp))
-        Text(
-            text = title,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(FEED_TILE_COVER)
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = caption,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(FEED_TILE_COVER)
-        )
-        Spacer(Modifier.height(4.dp))
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = caption,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -2555,7 +2582,7 @@ private fun FeedArtistTile(
     }
 }
 
-/** The rail's shape, before the real data arrives: cards of the same size. */
+/** The rail's shape, before the real data arrives: borderless posters of unified size. */
 @Composable
 private fun FeedRailSkeleton(skeletonAlpha: Float) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = SentupGroup.gap)) {
@@ -2567,26 +2594,13 @@ private fun FeedRailSkeleton(skeletonAlpha: Float) {
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(3) {
-                Column(
+                SkeletonBox(
                     modifier = Modifier
-                        .sentupCard(
-                            shape = RoundedCornerShape(SentupRadii.tile),
-                            elevation = 1,
-                            tinted = false
-                        )
-                        .padding(8.dp)
-                ) {
-                    SkeletonBox(
-                        modifier = Modifier.size(FEED_TILE_COVER),
-                        shape = RoundedCornerShape(12.dp),
-                        alpha = skeletonAlpha
-                    )
-                    Spacer(Modifier.height(9.dp))
-                    SkeletonTextLine(width = 96.dp, height = 12.dp, alpha = skeletonAlpha)
-                    Spacer(Modifier.height(4.dp))
-                    SkeletonTextLine(width = 64.dp, height = 10.dp, alpha = skeletonAlpha)
-                    Spacer(Modifier.height(4.dp))
-                }
+                        .width(FEED_TILE_COVER)
+                        .height(FEED_TILE_HEIGHT),
+                    shape = RoundedCornerShape(22.dp),
+                    alpha = skeletonAlpha
+                )
             }
         }
     }

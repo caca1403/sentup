@@ -259,8 +259,6 @@ fun TrackTrimAndBookmarksSheet(
     onAddBookmark: (positionMs: Long, note: String) -> Unit,
     onDeleteBookmark: (bookmarkId: String) -> Unit,
     onJumpToTimestamp: (Long) -> Unit,
-    allSongs: List<Song> = emptyList(),
-    onPlaySimilar: ((List<Song>) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var startSecText by remember(song.id, currentTrim) {
@@ -362,57 +360,7 @@ fun TrackTrimAndBookmarksSheet(
                             Text(stringResource(R.string.lib_track_trim_clear))
                         }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            val auto = com.sentup.android.ml.AudioFeatureAndDspEngine.estimateSmartTrim(song)
-                            startSecText = (auto.startMs / 1000L).takeIf { it > 0L }?.toString().orEmpty()
-                            endSecText = auto.endMs?.let { (it / 1000L).toString() }.orEmpty()
-                            onSaveTrim(auto.startMs, auto.endMs)
-                        },
-                        shape = RoundedCornerShape(SentupRadii.pill)
-                    ) {
-                        Text(stringResource(R.string.lib_track_auto_trim))
-                    }
                 }
-
-            val songDna = remember(song.id) { com.sentup.android.ml.AudioFeatureAndDspEngine.extractSongDna(song) }
-            val camelot = remember(song.id) { com.sentup.android.ml.AudioFeatureAndDspEngine.camelotKey(song) }
-            val eqProfile = remember(song.id) { com.sentup.android.ml.AudioFeatureAndDspEngine.computeAdaptiveEqCurve(song) }
-            val hookMs = remember(song.id) { com.sentup.android.ml.AudioFeatureAndDspEngine.detectHookSegmentMs(song) }
-
-            HorizontalDivider()
-            Text(
-                text = "${stringResource(R.string.lib_track_dna_title)} · $camelot · LUFS ${String.format(Locale.US, "%+.1f dB", eqProfile.lufsOffsetDb)}",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            SongDnaRadarChart(dna = songDna)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { onJumpToTimestamp(hookMs) },
-                    shape = RoundedCornerShape(SentupRadii.pill)
-                ) {
-                    Text(stringResource(R.string.lib_track_jump_hook))
-                }
-                if (onPlaySimilar != null && allSongs.size > 1) {
-                    OutlinedButton(
-                        onClick = {
-                            val sim = com.sentup.android.ml.AudioFeatureAndDspEngine.findSimilarTracks(
-                                anchor = song,
-                                pool = allSongs,
-                                embeddingsById = emptyMap(),
-                                limit = 15
-                            )
-                            if (sim.isNotEmpty()) {
-                                onPlaySimilar(listOf(song) + sim)
-                            }
-                        },
-                        shape = RoundedCornerShape(SentupRadii.pill)
-                    ) {
-                        Text(stringResource(R.string.lib_track_similar))
-                    }
-                }
-            }
 
             HorizontalDivider()
 

@@ -29,6 +29,7 @@ internal class VideoPlaylists(
     private val webApi: WebApi,
     private val sessionManager: SessionManager,
     private val accountChannels: AccountChannels,
+    private val prepareNewPipe: () -> Unit = {},
 ) {
     /**
      * The user's playlists from FEplaylist_aggregation (requires login).
@@ -142,6 +143,7 @@ internal class VideoPlaylists(
             if (continuation != null || playlistId.removePrefix("VL") in setOf("WL", "LL", "LM")) {
                 return@withContext null
             }
+            prepareNewPipe()
             val extractor = youtubeService.getPlaylistExtractor(
                 "https://www.youtube.com/playlist?list=${playlistId.removePrefix("VL")}")
             extractor.fetchPage()
@@ -255,6 +257,7 @@ internal class VideoPlaylists(
                 return@withContext VideoPlaylistLoadResult(emptyList(), complete = false)
             }
             try {
+                prepareNewPipe()
                 val extractor = youtubeService.getPlaylistExtractor(
                     "https://www.youtube.com/playlist?list=$listId"
                 )

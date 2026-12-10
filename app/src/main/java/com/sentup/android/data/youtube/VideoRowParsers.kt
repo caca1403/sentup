@@ -119,17 +119,40 @@ internal fun parseVideosFromYouTubeJson(
 }
 
 /** Verified September 2026: sorted pages retain a list-scoped search token. */
-internal fun parseVideoSearchPage(response: String): VideoFeedPage {
+internal fun parseVideoSearchPage(response: String, includeShorts: Boolean = true): VideoFeedPage {
     val root = JSONObject(response)
     check(!root.has("error")) { "Search returned an error body" }
     val renderers = mutableListOf<JSONObject>()
     findObjectsByKey(root, "videoRenderer", renderers)
     findObjectsByKey(root, "lockupViewModel", renderers)
-    val videos = renderers.mapNotNull { renderer ->
+    val parsedItems = renderers.mapNotNull { renderer ->
         if (renderer.has("videoId")) parseVideoRenderer(renderer)
         else parseLockupViewModel(renderer)
     }.distinctBy { it.videoId }
-    return VideoFeedPage(videos, videoListContinuationToken(root, search = true))
+
+    val shorts = if (includeShorts) {
+        val shelfShorts = parseShortsLockups(root)
+        val inlineShorts = parsedItems.filter { it.isShort }.map {
+            ShortsItem(
+                videoId = it.videoId,
+                title = it.title,
+                viewCount = it.viewCount,
+                thumbnailUrl = it.thumbnailUrl,
+                channelId = it.channelId,
+                channelName = it.channelName,
+            )
+        }
+        (shelfShorts + inlineShorts).distinctBy { it.videoId }
+    } else {
+        emptyList()
+    }
+    val shortIds = shorts.mapTo(HashSet()) { it.videoId }
+    val videos = parsedItems.filterNot { it.isShort || it.videoId in shortIds }
+    return VideoFeedPage(
+        videos = videos,
+        continuation = videoListContinuationToken(root, search = true),
+        shorts = shorts,
+    )
 }
 
 internal fun parseVideoRenderer(videoRenderer: JSONObject?): VideoItem? {
@@ -228,6 +251,20 @@ internal fun parseVideoRenderer(videoRenderer: JSONObject?): VideoItem? {
         }
         // Extract upload date
         val publishedText = videoRenderer.optJSONObject("publishedTimeText")?.optString("simpleText")
+        val nav = videoRenderer.optJSONObject("navigationEndpoint")
+        val isShortsNav = nav?.has("reelWatchEndpoint") == true ||
+            nav?.optJSONObject("commandMetadata")
+                ?.optJSONObject("webCommandMetadata")
+                ?.optString("webPageType") == "WEB_PAGE_TYPE_SHORTS"
+        val hasShortsOverlay = videoRenderer.optJSONArray("thumbnailOverlays")?.let { overlays ->
+            (0 until overlays.length()).any { idx ->
+                overlays.optJSONObject(idx)
+                    ?.optJSONObject("thumbnailOverlayTimeStatusRenderer")
+                    ?.optString("style")
+                    ?.equals("SHORTS", ignoreCase = true) == true
+            }
+        } == true
+        val isShort = isShortsNav || hasShortsOverlay
 
         return VideoItem(
             videoId = videoId,
@@ -239,7 +276,8 @@ internal fun parseVideoRenderer(videoRenderer: JSONObject?): VideoItem? {
             duration = durationSeconds,
             viewCount = viewCountText,
             uploadedDate = publishedText,
-            isLive = durationSeconds <= 0L
+            isLive = !isShort && durationSeconds <= 0L,
+            isShort = isShort
         )
     } catch (e: Exception) {
          return null
@@ -277,13 +315,37 @@ internal fun extractRichGridContinuation(root: JSONObject): String? {
     return null
 }
 
-/** All shortsLockupViewModels of a response, deduped, in shelf order. */
+/** All shortsLockupViewModels and reelItemRenderers of a response, deduped, in shelf order. */
 internal fun parseShortsLockups(root: JSONObject): List<ShortsItem> {
     val lockups = mutableListOf<JSONObject>()
     findObjectsByKey(root, "shortsLockupViewModel", lockups)
-    return lockups.mapNotNull { parseShortsLockup(it) }
-        .distinctBy { it.videoId }
-        .take(30)
+    val reels = mutableListOf<JSONObject>()
+    findObjectsByKey(root, "reelItemRenderer", reels)
+    val parsed = lockups.mapNotNull { parseShortsLockup(it) } +
+        reels.mapNotNull { parseReelItemRenderer(it) }
+    return parsed.distinctBy { it.videoId }.take(40)
+}
+
+internal fun parseReelItemRenderer(renderer: JSONObject): ShortsItem? {
+    return try {
+        val reel = renderer.optJSONObject("navigationEndpoint")?.optJSONObject("reelWatchEndpoint")
+        val base = reel?.let(::parseReelWatchEndpoint)
+        val videoId = base?.videoId ?: renderer.optString("videoId").takeIf { it.isNotBlank() } ?: return null
+        val title = getRunText(renderer.optJSONObject("headline")).orEmpty().ifBlank { base?.title.orEmpty() }
+        val views = getRunText(renderer.optJSONObject("viewCountText")).orEmpty().ifBlank { base?.viewCount.orEmpty() }
+        val thumbs = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val thumb = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url")?.takeIf { it.isNotBlank() }
+        ShortsItem(
+            videoId = videoId,
+            title = title,
+            viewCount = views,
+            thumbnailUrl = thumb ?: base?.thumbnailUrl,
+            sequenceParams = base?.sequenceParams,
+        )
+    } catch (e: Exception) {
+        KLog.w(YOUTUBE_TAG, "parseReelItemRenderer failed", e)
+        null
+    }
 }
 
 /**
@@ -305,10 +367,11 @@ internal fun parseShortsLockup(lockup: JSONObject): ShortsItem? {
         val viewCount = overlay?.optJSONObject("secondaryText")?.optString("content")
             ?.takeIf { it.isNotBlank() } ?: ""
 
-        // Prefer the lockup's own thumbnailViewModel (sized variants) over
-        // the reel endpoint's single 1080x1920 frame
-        val sources = lockup.optJSONObject("thumbnailViewModel")
+        // Support both nested (thumbnailViewModel.thumbnailViewModel.image) and flat thumbnailViewModel.image.
+        val thumbVm = lockup.optJSONObject("thumbnailViewModel")
+        val sources = thumbVm?.optJSONObject("thumbnailViewModel")
             ?.optJSONObject("image")?.optJSONArray("sources")
+            ?: thumbVm?.optJSONObject("image")?.optJSONArray("sources")
         val lockupThumb = sources?.optJSONObject(sources.length() - 1)
             ?.optString("url")?.takeIf { it.isNotBlank() }
 

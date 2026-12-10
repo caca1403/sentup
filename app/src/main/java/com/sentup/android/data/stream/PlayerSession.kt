@@ -14,7 +14,25 @@ internal class VisionOsOutcome(
     val botChecked: Boolean,
     /** The token [answer] was resolved under; blank when there is no answer. */
     val visitorData: String = "",
+    val failureReason: String? = null,
+    val isGeoBlocked: Boolean = false,
 )
+
+internal class NativeFallbackOutcome(
+    val answer: PlayerAnswer.Playable?,
+    val failureReason: String? = null,
+    val isGeoBlocked: Boolean = false,
+    val botChecked: Boolean = false,
+)
+
+internal fun isGeoBlockedReason(reason: String?): Boolean {
+    val text = reason?.lowercase() ?: return false
+    return text.contains("country") ||
+        text.contains("ülke") ||
+        text.contains("region") ||
+        text.contains("not available in your") ||
+        text.contains("uploader has not made this video available")
+}
 
 /**
  * `/player` calls made as Sentüp: the client order, and what happens to the
@@ -100,8 +118,14 @@ internal class PlayerSession(
         val token = currentOrMinted()
         when (val first = player(videoId, PlayerClients.VISION_OS, token)) {
             is PlayerAnswer.Playable -> return VisionOsOutcome(first, botChecked = false, token)
+            is PlayerAnswer.Unplayable -> return VisionOsOutcome(
+                answer = null,
+                botChecked = false,
+                failureReason = first.reason,
+                isGeoBlocked = isGeoBlockedReason(first.reason),
+            )
             is PlayerAnswer.IdentityRefused -> Unit
-            else -> return VisionOsOutcome(null, botChecked = false)
+            is PlayerAnswer.Failed -> return VisionOsOutcome(null, botChecked = false)
         }
         if (BotCheckVerdict.isActive()) return VisionOsOutcome(null, botChecked = true)
 
@@ -110,32 +134,32 @@ internal class PlayerSession(
         if (fresh == null || fresh == token) return VisionOsOutcome(null, botChecked = false)
         return when (val retry = player(videoId, PlayerClients.VISION_OS, fresh)) {
             is PlayerAnswer.Playable -> VisionOsOutcome(retry, botChecked = false, fresh)
+            is PlayerAnswer.Unplayable -> VisionOsOutcome(
+                answer = null,
+                botChecked = false,
+                failureReason = retry.reason,
+                isGeoBlocked = isGeoBlockedReason(retry.reason),
+            )
             is PlayerAnswer.IdentityRefused -> {
                 BotCheckVerdict.note(videoId)
-                VisionOsOutcome(null, botChecked = true)
+                VisionOsOutcome(null, botChecked = true, failureReason = retry.reason)
             }
-            else -> VisionOsOutcome(null, botChecked = false)
+            is PlayerAnswer.Failed -> VisionOsOutcome(null, botChecked = false)
         }
     }
 
-    /**
-     * The last resort: ANDROID_VR, then IOS.
-     *
-     * It can still cover a failure specific to visionOS, but never the normal
-     * path - see [PlayerClients.ANDROID_VR] for why its URLs cannot be relied
-     * on for a whole file.
-     *
-     * @param botCheckedAlready a fresh identity was refused moments ago, by
-     * visionOS or by NewPipe (which mints its own per client). The verdict is
-     * then on the network and a replacement here would only add requests.
-     * @param onResponse every response that reached status OK, playable or
-     * not, for the caller to harvest captions and loudness from.
-     */
     suspend fun nativeFallback(
         videoId: String,
         botCheckedAlready: Boolean = false,
         onResponse: (JSONObject) -> Unit = {},
-    ): PlayerAnswer.Playable? {
+    ): PlayerAnswer.Playable? =
+        nativeFallbackDetailed(videoId, botCheckedAlready, onResponse).answer
+
+    suspend fun nativeFallbackDetailed(
+        videoId: String,
+        botCheckedAlready: Boolean = false,
+        onResponse: (JSONObject) -> Unit = {},
+    ): NativeFallbackOutcome {
         val token = currentOrMinted()
         if (token.isBlank()) {
             KLog.w(STREAM_TAG, "No visitorData available for videoId=$videoId, bot check will refuse")
@@ -143,26 +167,51 @@ internal class PlayerSession(
         val first = androidVrThenIos(videoId, token, onResponse)
         first.playable?.let {
             BotCheckVerdict.clearOnSuccess()
-            return it
+            return NativeFallbackOutcome(it)
         }
-        if (!first.identityRefused) return null
+        if (!first.identityRefused) {
+            return NativeFallbackOutcome(
+                answer = null,
+                failureReason = first.failureReason,
+                isGeoBlocked = first.isGeoBlocked,
+            )
+        }
 
         if (botCheckedAlready || BotCheckVerdict.isActive()) {
             KLog.w(STREAM_TAG, "Bot check refused a fresh identity already, not replacing videoId=$videoId")
-            BotCheckVerdict.note(videoId)
-            return null
+            if (!BotCheckVerdict.isActive()) BotCheckVerdict.note(videoId)
+            return NativeFallbackOutcome(
+                answer = null,
+                failureReason = first.failureReason,
+                botChecked = true,
+            )
         }
 
         KLog.w(STREAM_TAG, "visitorData refused by the bot check, replacing and retrying videoId=$videoId")
-        val fresh = identity.replace(token) ?: return null
-        if (fresh == token) return null
+        val fresh = identity.replace(token) ?: return NativeFallbackOutcome(
+            answer = null,
+            failureReason = first.failureReason,
+            botChecked = true,
+        )
+        if (fresh == token) {
+            return NativeFallbackOutcome(
+                answer = null,
+                failureReason = first.failureReason,
+                botChecked = true,
+            )
+        }
         val retry = androidVrThenIos(videoId, fresh, onResponse)
         retry.playable?.let {
             BotCheckVerdict.clearOnSuccess()
-            return it
+            return NativeFallbackOutcome(it)
         }
         if (retry.identityRefused) BotCheckVerdict.note(videoId)
-        return null
+        return NativeFallbackOutcome(
+            answer = null,
+            failureReason = retry.failureReason ?: first.failureReason,
+            isGeoBlocked = retry.isGeoBlocked || first.isGeoBlocked,
+            botChecked = retry.identityRefused,
+        )
     }
 
     /** One client's answer under the current identity, with no fallback or replacement. */
@@ -189,10 +238,15 @@ internal class PlayerSession(
 
     private companion object {
         /** Fresh tokens one video may go through before playback's own recovery takes over. */
-        const val PROBE_ROUNDS = 3
+        const val PROBE_ROUNDS = 2
     }
 
-    private class PairOutcome(val playable: PlayerAnswer.Playable?, val identityRefused: Boolean)
+    private class PairOutcome(
+        val playable: PlayerAnswer.Playable?,
+        val identityRefused: Boolean,
+        val failureReason: String? = null,
+        val isGeoBlocked: Boolean = false,
+    )
 
     private suspend fun androidVrThenIos(
         videoId: String,
@@ -205,9 +259,15 @@ internal class PlayerSession(
 
         val ios = player(videoId, PlayerClients.IOS, token)
         ios.okRoot()?.let(onResponse)
+        val unplayable = (ios as? PlayerAnswer.Unplayable) ?: (vr as? PlayerAnswer.Unplayable)
+        val refusedReason = (ios as? PlayerAnswer.IdentityRefused)?.reason
+            ?: (vr as? PlayerAnswer.IdentityRefused)?.reason
+        val reason = unplayable?.reason ?: refusedReason
         return PairOutcome(
             playable = ios as? PlayerAnswer.Playable,
             identityRefused = vr is PlayerAnswer.IdentityRefused || ios is PlayerAnswer.IdentityRefused,
+            failureReason = reason,
+            isGeoBlocked = isGeoBlockedReason(unplayable?.reason),
         )
     }
 }

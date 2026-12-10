@@ -112,12 +112,99 @@ class ExploreListsRepository(context: Context) {
             if (sharedLists == null) {
                 sharedLists = MutableStateFlow(loadLists())
                 sharedSelected = MutableStateFlow(prefs.getString(KEY_SELECTED, null))
+                sharedChannelMetadata = MutableStateFlow(loadChannelMetadata())
             }
         }
+        migrateLegacySubscriptionGroupsIfNeeded(appContext, this)
     }
 
     private val listsState: MutableStateFlow<List<ExploreList>> get() = sharedLists!!
     private val selectedState: MutableStateFlow<String?> get() = sharedSelected!!
+    private val channelMetadataState: MutableStateFlow<Map<String, LocalSubscription>> get() = sharedChannelMetadata!!
+
+    /** Cached metadata (name, avatar, handle) for channels referenced in folders, including unsubscribed ones. */
+    val channelMetadata: StateFlow<Map<String, LocalSubscription>> get() = channelMetadataState.asStateFlow()
+
+    fun getChannelMetadata(): Map<String, LocalSubscription> = channelMetadataState.value
+
+    fun rememberChannelMetadata(channel: LocalSubscription) {
+        if (channel.channelId.isBlank()) return
+        rememberChannelMetadata(listOf(channel))
+    }
+
+    fun rememberChannelMetadata(channels: Collection<LocalSubscription>) {
+        if (channels.isEmpty()) return
+        synchronized(LOCK) {
+            val next = channelMetadataState.value.toMutableMap()
+            var changed = false
+            channels.forEach { ch ->
+                if (ch.channelId.isBlank()) return@forEach
+                val prev = next[ch.channelId]
+                val cleanName = ch.name.takeIf { it.isNotBlank() && it != ch.channelId }
+                val merged = if (prev == null) {
+                    ch.copy(name = cleanName ?: ch.channelId)
+                } else {
+                    prev.copy(
+                        name = cleanName ?: prev.name,
+                        avatarUrl = ch.avatarUrl?.takeIf { it.isNotBlank() } ?: prev.avatarUrl,
+                        handle = ch.handle?.takeIf { it.isNotBlank() } ?: prev.handle
+                    )
+                }
+                if (merged != prev) {
+                    next[ch.channelId] = merged
+                    changed = true
+                }
+            }
+            if (changed) {
+                channelMetadataState.value = next
+                saveChannelMetadata(next)
+            }
+        }
+    }
+
+    /** Creates an ExploreList configured as a channel folder (all videos from the chosen channels). */
+    suspend fun createChannelFolder(
+        name: String,
+        channelIds: List<String> = emptyList(),
+        metadata: Collection<LocalSubscription> = emptyList()
+    ): String? {
+        rememberChannelMetadata(metadata)
+        val rules = ExploreRules(
+            sources = setOf(ExploreSource.SUBSCRIPTIONS),
+            grouping = ExploreGrouping.NONE,
+            sort = ExploreSort.NEWEST,
+            channelIds = channelIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        )
+        return create(name, rules)
+    }
+
+    suspend fun setFolderChannels(
+        listId: String,
+        channelIds: List<String>,
+        metadata: Collection<LocalSubscription> = emptyList()
+    ) {
+        rememberChannelMetadata(metadata)
+        val list = find(listId) ?: return
+        val nextIds = channelIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        updateRules(listId, list.rules.copy(channelIds = nextIds))
+    }
+
+    suspend fun toggleChannelInFolder(
+        listId: String,
+        channelId: String,
+        metadata: LocalSubscription? = null
+    ) {
+        metadata?.let { rememberChannelMetadata(it) }
+        val list = find(listId) ?: return
+        val trimmed = channelId.trim()
+        if (trimmed.isEmpty()) return
+        val nextIds = if (trimmed in list.rules.channelIds) {
+            list.rules.channelIds - trimmed
+        } else {
+            list.rules.channelIds + trimmed
+        }
+        updateRules(listId, list.rules.copy(channelIds = nextIds))
+    }
 
     /** Every saved list, pinned first, then newest first. */
     val lists: StateFlow<List<ExploreList>> get() = listsState.asStateFlow()
@@ -321,6 +408,41 @@ class ExploreListsRepository(context: Context) {
         put("pinned", list.pinned)
     }
 
+    private fun saveChannelMetadata(map: Map<String, LocalSubscription>) {
+        val array = JSONArray()
+        map.values.forEach { ch ->
+            array.put(JSONObject().apply {
+                put("channelId", ch.channelId)
+                put("name", ch.name)
+                ch.avatarUrl?.let { put("avatarUrl", it) }
+                ch.handle?.let { put("handle", it) }
+            })
+        }
+        prefs.edit().putString(KEY_CHANNEL_METADATA, array.toString()).apply()
+    }
+
+    private fun loadChannelMetadata(): Map<String, LocalSubscription> {
+        val raw = prefs.getString(KEY_CHANNEL_METADATA, null) ?: return emptyMap()
+        return try {
+            val array = JSONArray(raw)
+            val out = LinkedHashMap<String, LocalSubscription>(array.length())
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val id = obj.optString("channelId").takeIf { it.isNotBlank() } ?: continue
+                out[id] = LocalSubscription(
+                    channelId = id,
+                    name = obj.optString("name").takeIf { it.isNotBlank() } ?: id,
+                    avatarUrl = obj.optString("avatarUrl").takeIf { it.isNotBlank() && it != "null" },
+                    handle = obj.optString("handle").takeIf { it.isNotBlank() && it != "null" }
+                )
+            }
+            out
+        } catch (e: Exception) {
+            KLog.e(TAG, "Failed to load channel metadata", e)
+            emptyMap()
+        }
+    }
+
     companion object {
         private const val TAG = "ExploreLists"
 
@@ -334,6 +456,8 @@ class ExploreListsRepository(context: Context) {
         const val PREFS_NAME = "explore_lists"
         private const val KEY_LISTS = "lists"
         private const val KEY_SELECTED = "selected_list_id"
+        private const val KEY_CHANNEL_METADATA = "channel_metadata"
+        private const val KEY_MIGRATED_GROUPS_PREFIX = "migrated_legacy_groups_"
 
         /**
          * Marks an id as this store's, so a saved list can never be mistaken
@@ -345,6 +469,73 @@ class ExploreListsRepository(context: Context) {
 
         fun isExploreListId(id: String?): Boolean = id?.startsWith(LIST_ID_PREFIX) == true
 
+        /**
+         * One-time migration bringing legacy [LocalSubscriptionsRepository] groups
+         * into the unified [ExploreListsRepository] store without duplicating names.
+         */
+        fun migrateLegacySubscriptionGroupsIfNeeded(
+            context: Context,
+            repoInstance: ExploreListsRepository? = null
+        ) {
+            val appCtx = context.applicationContext
+            val profileId = ProfileManager.activeProfileId(appCtx)
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val flagKey = "$KEY_MIGRATED_GROUPS_PREFIX$profileId"
+            if (prefs.getBoolean(flagKey, false)) return
+
+            val legacyRepo = LocalSubscriptionsRepository(appCtx)
+            val legacyGroups = legacyRepo.groups.value
+            val legacySubs = legacyRepo.getAll()
+            synchronized(LOCK) {
+                if (prefs.getBoolean(flagKey, false)) return
+                val repo = repoInstance ?: ExploreListsRepository(appCtx)
+                if (legacySubs.isNotEmpty()) {
+                    repo.rememberChannelMetadata(legacySubs)
+                }
+                if (legacyGroups.isNotEmpty()) {
+                    val current = repo.listsState.value.toMutableList()
+                    var changed = false
+                    legacyGroups.forEach { group ->
+                        val exists = current.any {
+                            it.id == group.id ||
+                                it.id == LIST_ID_PREFIX + group.id ||
+                                it.name.equals(group.name.trim(), ignoreCase = true)
+                        }
+                        if (!exists) {
+                            current.add(
+                                ExploreList(
+                                    id = LIST_ID_PREFIX + group.id,
+                                    name = group.name.trim().ifBlank { "Group" },
+                                    rules = ExploreRules(
+                                        sources = setOf(ExploreSource.SUBSCRIPTIONS),
+                                        grouping = ExploreGrouping.NONE,
+                                        sort = ExploreSort.NEWEST,
+                                        channelIds = group.channelIds.distinct()
+                                    )
+                                )
+                            )
+                            changed = true
+                        }
+                    }
+                    if (changed) {
+                        repo.persistAll(current)
+                    }
+                }
+                prefs.edit().putBoolean(flagKey, true).apply()
+            }
+        }
+
+        fun reloadFromPrefs(context: Context) {
+            val appCtx = context.applicationContext
+            val repo = ExploreListsRepository(appCtx)
+            synchronized(LOCK) {
+                sharedLists?.value = repo.loadLists()
+                sharedSelected?.value = repo.prefs.getString(KEY_SELECTED, null)
+                sharedChannelMetadata?.value = repo.loadChannelMetadata()
+            }
+            migrateLegacySubscriptionGroupsIfNeeded(appCtx, repo)
+        }
+
         private val LOCK = Any()
 
         @Volatile
@@ -352,5 +543,8 @@ class ExploreListsRepository(context: Context) {
 
         @Volatile
         private var sharedSelected: MutableStateFlow<String?>? = null
+
+        @Volatile
+        private var sharedChannelMetadata: MutableStateFlow<Map<String, LocalSubscription>>? = null
     }
 }

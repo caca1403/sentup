@@ -22,7 +22,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -53,8 +52,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.sentup.android.data.VideoChapter
-import com.sentup.android.data.VttCue
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -65,8 +62,6 @@ fun VideoPowerToolsSheet(
     durationMs: Long,
     playbackSpeed: Float,
     focusModeEnabled: Boolean,
-    subtitles: List<VttCue>,
-    chapters: List<VideoChapter>,
     abLoopStartMs: Long?,
     abLoopEndMs: Long?,
     onSetAbLoopStart: (Long?) -> Unit,
@@ -82,7 +77,6 @@ fun VideoPowerToolsSheet(
     var selectedTab by remember { mutableIntStateOf(0) }
     var notes by remember(videoId) { mutableStateOf(VideoNotesStore.getNotes(context, videoId)) }
     var noteDraft by remember { mutableStateOf("") }
-    var transcriptQuery by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -141,11 +135,6 @@ fun VideoPowerToolsSheet(
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text("Transkript") },
-                )
-                Tab(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
                     text = { Text("Hız & Odak") },
                 )
             }
@@ -323,111 +312,6 @@ fun VideoPowerToolsSheet(
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-
-                2 -> {
-                    OutlinedTextField(
-                        value = transcriptQuery,
-                        onValueChange = { transcriptQuery = it },
-                        placeholder = { Text("Transkriptte veya bölümlerde ara…") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    val filteredCues = remember(subtitles, transcriptQuery) {
-                        VideoToolsEngine.searchTranscriptCues(subtitles, transcriptQuery)
-                    }
-                    when {
-                        filteredCues.isNotEmpty() -> {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 280.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                items(filteredCues.take(150)) { cue ->
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                onSeekTo(cue.startMs)
-                                                onDismiss()
-                                            },
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Text(
-                                                text = VideoToolsEngine.formatTimestampMs(cue.startMs),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                            Text(
-                                                text = cue.text,
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        chapters.isNotEmpty() -> {
-                            val q = transcriptQuery.trim().lowercase()
-                            val filteredChapters = chapters.filter {
-                                q.isEmpty() || it.title.lowercase().contains(q)
-                            }
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 280.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                items(filteredChapters) { chapter ->
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                onSeekTo(chapter.startMs)
-                                                onDismiss()
-                                            },
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Text(
-                                                text = VideoToolsEngine.formatTimestampMs(chapter.startMs),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                            Text(
-                                                text = chapter.title,
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        else -> {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Bu videoda aranabilir altyazı veya bölüm bulunamadı.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }

@@ -1021,6 +1021,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val localSubscriptionsRepository =
         com.sentup.android.data.LocalSubscriptionsRepository(application)
 
+    private val exploreListsRepository =
+        com.sentup.android.data.ExploreListsRepository(application)
+
     /** Channels from the signed-in Google account (FEchannels). */
     private val _accountChannels = MutableStateFlow<List<com.sentup.android.data.SubscribedChannel>>(emptyList())
 
@@ -1028,8 +1031,32 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val localSubscriptions: StateFlow<List<com.sentup.android.data.LocalSubscription>> =
         localSubscriptionsRepository.subscriptions
 
+    /** Cached metadata (name, avatar, handle) for folder channels including unsubscribed external ones. */
+    val folderChannelMetadata: StateFlow<Map<String, com.sentup.android.data.LocalSubscription>> =
+        exploreListsRepository.channelMetadata
+
     val subscriptionGroups: StateFlow<List<com.sentup.android.data.SubscriptionGroup>> =
-        localSubscriptionsRepository.groups
+        exploreListsRepository.lists
+            .map { lists ->
+                lists.map { list ->
+                    com.sentup.android.data.SubscriptionGroup(
+                        id = list.id,
+                        name = list.name,
+                        channelIds = list.rules.channelIds
+                    )
+                }
+            }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.Eagerly,
+                exploreListsRepository.lists.value.map { list ->
+                    com.sentup.android.data.SubscriptionGroup(
+                        id = list.id,
+                        name = list.name,
+                        channelIds = list.rules.channelIds
+                    )
+                }
+            )
 
     /** Which group filters the feed, or null for everything. */
     private val _selectedGroupId = MutableStateFlow<String?>(null)
@@ -1162,8 +1189,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         listOf(
             themePreferences.currentSubscriptionSource(),
             sessionManager.isLoggedIn().toString(),
-            _selectedGroupId.value.orEmpty(),
-            groupFilteredLocalChannels().map { it.channelId }.sorted().joinToString(",")
+            localSubscriptionsRepository.getAll().map { it.channelId }.sorted().joinToString(",")
         ).joinToString("|")
 
     /** Serve the saved feed when the refresh setting says it is still fresh. */
@@ -1665,7 +1691,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 subscriptionFeedContinuation = accountPage.continuation
                 subscriptionFeedTokenUnknown = false
                 if (_subscriptionFeed.value.isNotEmpty()) {
-                    subscriptionFeedCache.write(_subscriptionFeed.value, subscriptionFeedKey())
+                    subscriptionFeedCache.write(_subscriptionFeed.value, subscriptionFeedKey(), subscriptionFeedContinuation)
                     _subscriptionFeedUpdatedAt.value = System.currentTimeMillis()
                 }
                 if (_subscriptionFeed.value.isEmpty() && (useAccount || channels.isNotEmpty())) {
@@ -2158,20 +2184,39 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
     }
 
-    /** Local channels the selected group allows through, or all of them. */
+    /** Local channels included in the subscription feed (groups filter in memory). */
     private fun groupFilteredLocalChannels(): List<com.sentup.android.data.LocalSubscription> =
-        localSubscriptionsRepository.channelsInGroup(_selectedGroupId.value)
+        localSubscriptionsRepository.getAll()
 
     private fun shouldUseAccountSubscriptions(): Boolean =
         themePreferences.currentSubscriptionSource() !=
             com.sentup.android.data.ThemePreferences.SUBSCRIPTIONS_LOCAL &&
             sessionManager.isLoggedIn()
 
-    /** Filter the feed by a group. Passing null clears the filter. */
+    /** Filter the feed by a group/folder in memory without forcing a full RSS refetch. Passing null clears the filter. */
     fun selectSubscriptionGroup(groupId: String?) {
         if (_selectedGroupId.value == groupId) return
         _selectedGroupId.value = groupId
-        loadSubscriptionFeed(force = true)
+    }
+
+    fun openFolderInExplore(listId: String) {
+        exploreListsRepository.select(listId)
+    }
+
+    suspend fun searchChannelsForFolders(query: String): List<com.sentup.android.data.LocalSubscription> {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return emptyList()
+        return runCatching {
+            youtubeRepository.searchChannels(trimmed).map { ch ->
+                com.sentup.android.data.LocalSubscription(
+                    channelId = ch.channelId,
+                    name = ch.name.ifBlank { ch.channelId },
+                    avatarUrl = ch.avatarUrl,
+                    handle = ch.handle
+                )
+            }
+        }.getOrDefault(emptyList())
+            .also { exploreListsRepository.rememberChannelMetadata(it) }
     }
 
     /**
@@ -2245,7 +2290,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     } finally {
                         source.delete()
-                        database.delete()
+                        SubscriptionTransfer.deleteDatabaseFiles(database)
                     }
                 }
                 if (imported == null) {
@@ -2278,18 +2323,35 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val alreadyPresent = resolved.count { localSubscriptionsRepository.isSubscribed(it.channelId) }
                 val added = localSubscriptionsRepository.importAll(resolved)
+                exploreListsRepository.rememberChannelMetadata(resolved)
 
-                // Groups come from Sentüp's own export, or from the feed groups
-                // inside a NewPipe-family backup - never from the JSON export,
-                // which has never carried them.
-                imported.groups.forEach { group ->
-                    val existing = subscriptionGroups.value.firstOrNull { it.name.equals(group.name, true) }
+                val handleToUcId = resolved.mapNotNull { sub ->
+                    sub.handle?.trim()?.takeIf { it.isNotBlank() }?.let { h ->
+                        h.lowercase(java.util.Locale.ROOT) to sub.channelId
+                    }
+                }.toMap()
+
+                // Groups come from Sentüp's own export or a NewPipe-family backup.
+                // Map any resolved @handle/vanity member keys to canonical UC IDs and
+                // merge into the unified ExploreListsRepository store.
+                for (group in imported.groups) {
+                    val mappedIds = group.channelIds.mapNotNull { raw ->
+                        val trimmed = raw.trim()
+                        when {
+                            trimmed.startsWith("UC") -> trimmed
+                            else -> handleToUcId[trimmed.lowercase(java.util.Locale.ROOT)]
+                        }
+                    }.distinct()
+                    val existing = exploreListsRepository.lists.value.firstOrNull {
+                        it.name.equals(group.name.trim(), ignoreCase = true)
+                    }
                     if (existing == null) {
-                        localSubscriptionsRepository.createGroup(group.name, group.channelIds)
+                        exploreListsRepository.createChannelFolder(group.name, mappedIds, resolved)
                     } else {
-                        localSubscriptionsRepository.setGroupChannels(
+                        exploreListsRepository.setFolderChannels(
                             existing.id,
-                            existing.channelIds + group.channelIds
+                            (existing.rules.channelIds + mappedIds).distinct(),
+                            resolved
                         )
                     }
                 }
@@ -2406,22 +2468,33 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createSubscriptionGroup(name: String, channelIds: List<String> = emptyList()) {
         if (name.isBlank()) return
-        localSubscriptionsRepository.createGroup(name, channelIds)
+        viewModelScope.launch {
+            exploreListsRepository.createChannelFolder(name, channelIds)
+        }
     }
 
     fun renameSubscriptionGroup(groupId: String, name: String) {
         if (name.isBlank()) return
-        localSubscriptionsRepository.renameGroup(groupId, name)
+        viewModelScope.launch {
+            exploreListsRepository.rename(groupId, name)
+        }
     }
 
     fun deleteSubscriptionGroup(groupId: String) {
-        localSubscriptionsRepository.deleteGroup(groupId)
+        viewModelScope.launch {
+            exploreListsRepository.delete(groupId)
+        }
         if (_selectedGroupId.value == groupId) selectSubscriptionGroup(null)
     }
 
-    fun toggleChannelInGroup(groupId: String, channelId: String) {
-        localSubscriptionsRepository.toggleChannelInGroup(groupId, channelId)
-        if (_selectedGroupId.value == groupId) loadSubscriptionFeed(force = true)
+    fun toggleChannelInGroup(
+        groupId: String,
+        channelId: String,
+        metadata: com.sentup.android.data.LocalSubscription? = null
+    ) {
+        viewModelScope.launch {
+            exploreListsRepository.toggleChannelInFolder(groupId, channelId, metadata)
+        }
     }
 
     /** Wipes every local subscription and group. Account subscriptions survive. */
@@ -3006,6 +3079,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val playlistSearchCache =
         com.sentup.android.data.SearchResultsCache<com.sentup.android.data.PlaylistDisplayItem>()
     private val videoSearchCache = com.sentup.android.data.SearchResultsCache<VideoItem>()
+    private val videoSearchShortsCache =
+        com.sentup.android.data.SearchResultsCache<com.sentup.android.data.ShortsItem>()
+    private val shortsOnlySearchCache =
+        com.sentup.android.data.SearchResultsCache<com.sentup.android.data.ShortsItem>()
     private val videoPlaylistSearchCache =
         com.sentup.android.data.SearchResultsCache<com.sentup.android.data.VideoPlaylist>()
     private val channelSearchCache =
@@ -3019,7 +3096,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         query: String,
         dateFilter: com.sentup.android.data.VideoSearchDateFilter,
         sort: com.sentup.android.data.VideoSearchSort
-    ) = searchKey(query, dateFilter.name, sort.name)
+    ): String {
+        val shortsAllowed = !com.sentup.android.data.ThemePreferences.isShortsHardBlocked(app)
+        return searchKey(query, dateFilter.name, sort.name, if (shortsAllowed) "shorts_on" else "shorts_off")
+    }
 
     /**
      * Whether this exact search can be answered without the network.
@@ -3042,6 +3122,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         return if (videoMode) {
             when (category) {
                 "VIDEOS" -> videoSearchCache.has(videoSearchKey(query, dateFilter, sort))
+                "SHORTS" -> shortsOnlySearchCache.has(videoSearchKey(query, dateFilter, sort))
                 "PLAYLISTS" -> videoPlaylistSearchCache.has(key)
                 "CHANNELS" -> channelSearchCache.has(key)
                 else -> false
@@ -3070,6 +3151,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         albumSearchCache.clear()
         playlistSearchCache.clear()
         videoSearchCache.clear()
+        videoSearchShortsCache.clear()
+        shortsOnlySearchCache.clear()
         videoPlaylistSearchCache.clear()
         channelSearchCache.clear()
     }
@@ -3833,25 +3916,59 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
      * [dateFilter] restricts results to the chosen upload-date window,
      * [sort] picks the result order.
      */
-    suspend fun searchVideos(
+    suspend fun searchVideosPage(
         query: String,
         dateFilter: com.sentup.android.data.VideoSearchDateFilter = com.sentup.android.data.VideoSearchDateFilter.ANY,
         sort: com.sentup.android.data.VideoSearchSort = com.sentup.android.data.VideoSearchSort.RELEVANCE
-    ): List<VideoItem> {
-        if (query.isBlank()) return emptyList()
-        // The filters are part of the search, not a view of it, so they are
-        // part of the key: the same words with a different date window is a
-        // different question and has to reach the network.
+    ): Pair<List<VideoItem>, List<com.sentup.android.data.ShortsItem>> {
+        if (query.isBlank()) return emptyList<VideoItem>() to emptyList()
         val key = videoSearchKey(query, dateFilter, sort)
-        videoSearchCache.get(key)?.let { return it }
+        val cachedVideos = videoSearchCache.get(key)
+        val cachedShorts = videoSearchShortsCache.get(key)
+        if (cachedVideos != null) {
+            return cachedVideos to cachedShorts.orEmpty()
+        }
         return try {
-            youtubeRepository.searchVideos(query, dateFilter, sort)
-                .also { videoSearchCache.put(key, it) }
+            val page = youtubeRepository.searchVideosPage(query, dateFilter, sort, shortsOnly = false)
+            videoSearchCache.put(key, page.videos)
+            if (page.shorts.isNotEmpty()) videoSearchShortsCache.put(key, page.shorts)
+            page.videos to page.shorts
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             KLog.e("HomeViewModel", "Video search failed for \"$query\"", e)
-            emptyList()
+            emptyList<VideoItem>() to emptyList()
+        }
+    }
+
+    suspend fun searchVideos(
+        query: String,
+        dateFilter: com.sentup.android.data.VideoSearchDateFilter = com.sentup.android.data.VideoSearchDateFilter.ANY,
+        sort: com.sentup.android.data.VideoSearchSort = com.sentup.android.data.VideoSearchSort.RELEVANCE
+    ): List<VideoItem> = searchVideosPage(query, dateFilter, sort).first
+
+    suspend fun loadMoreVideoPage(
+        query: String,
+        dateFilter: com.sentup.android.data.VideoSearchDateFilter = com.sentup.android.data.VideoSearchDateFilter.ANY,
+        sort: com.sentup.android.data.VideoSearchSort = com.sentup.android.data.VideoSearchSort.RELEVANCE
+    ): Pair<List<VideoItem>, List<com.sentup.android.data.ShortsItem>> {
+        if (query.isBlank()) return emptyList<VideoItem>() to emptyList()
+        return try {
+            val page = youtubeRepository.searchVideosPageNext(query, dateFilter, sort, shortsOnly = false)
+            val key = videoSearchKey(query, dateFilter, sort)
+            videoSearchCache.get(key)?.let { existing ->
+                videoSearchCache.put(key, (existing + page.videos).distinctBy { it.videoId })
+            }
+            if (page.shorts.isNotEmpty()) {
+                val existingShorts = videoSearchShortsCache.get(key).orEmpty()
+                videoSearchShortsCache.put(key, (existingShorts + page.shorts).distinctBy { it.videoId })
+            }
+            page.videos to page.shorts
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            KLog.e("HomeViewModel", "Video search next page failed for \"$query\"", e)
+            emptyList<VideoItem>() to emptyList()
         }
     }
 
@@ -3860,19 +3977,44 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         query: String,
         dateFilter: com.sentup.android.data.VideoSearchDateFilter = com.sentup.android.data.VideoSearchDateFilter.ANY,
         sort: com.sentup.android.data.VideoSearchSort = com.sentup.android.data.VideoSearchSort.RELEVANCE
-    ): List<VideoItem> {
+    ): List<VideoItem> = loadMoreVideoPage(query, dateFilter, sort).first
+
+    suspend fun searchShorts(
+        query: String,
+        dateFilter: com.sentup.android.data.VideoSearchDateFilter = com.sentup.android.data.VideoSearchDateFilter.ANY,
+        sort: com.sentup.android.data.VideoSearchSort = com.sentup.android.data.VideoSearchSort.RELEVANCE
+    ): List<com.sentup.android.data.ShortsItem> {
         if (query.isBlank()) return emptyList()
+        val key = videoSearchKey(query, dateFilter, sort)
+        shortsOnlySearchCache.get(key)?.let { return it }
         return try {
-            youtubeRepository.searchVideosNext(query, dateFilter, sort).also { more ->
-                val key = videoSearchKey(query, dateFilter, sort)
-                videoSearchCache.get(key)?.let { existing ->
-                    videoSearchCache.put(key, (existing + more).distinctBy { it.videoId })
-                }
-            }
+            youtubeRepository.searchVideosPage(query, dateFilter, sort, shortsOnly = true).shorts
+                .also { if (it.isNotEmpty()) shortsOnlySearchCache.put(key, it) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            KLog.e("HomeViewModel", "Video search next page failed for \"$query\"", e)
+            KLog.e("HomeViewModel", "Shorts search failed for \"$query\"", e)
+            emptyList()
+        }
+    }
+
+    suspend fun loadMoreShorts(
+        query: String,
+        dateFilter: com.sentup.android.data.VideoSearchDateFilter = com.sentup.android.data.VideoSearchDateFilter.ANY,
+        sort: com.sentup.android.data.VideoSearchSort = com.sentup.android.data.VideoSearchSort.RELEVANCE
+    ): List<com.sentup.android.data.ShortsItem> {
+        if (query.isBlank()) return emptyList()
+        return try {
+            val more = youtubeRepository.searchVideosPageNext(query, dateFilter, sort, shortsOnly = true).shorts
+            val key = videoSearchKey(query, dateFilter, sort)
+            shortsOnlySearchCache.get(key)?.let { existing ->
+                shortsOnlySearchCache.put(key, (existing + more).distinctBy { it.videoId })
+            }
+            more
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            KLog.e("HomeViewModel", "Shorts search next page failed for \"$query\"", e)
             emptyList()
         }
     }

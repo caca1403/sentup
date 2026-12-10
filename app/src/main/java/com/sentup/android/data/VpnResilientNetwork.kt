@@ -36,15 +36,18 @@ import org.json.JSONObject
 object VpnResilientNetwork {
 
     private const val DNS_CACHE_TTL_MS = 60_000L
-    private const val SYSTEM_DNS_TIMEOUT_MS = 1_500L
+    private const val SYSTEM_DNS_TIMEOUT_MS = 3_500L
     private const val SHARED_POOL_KEEP_ALIVE_SEC = 45L
     private const val FORCE_DOH_TTL_MS = 120_000L
+    private const val DOH_BACKOFF_MS = 60_000L
 
     private data class CachedDnsEntry(val addresses: List<InetAddress>, val resolvedAtMs: Long)
 
     private val epoch = AtomicLong(1L)
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
     private val forceDohHosts = ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var dohBackoffUntilMs: Long = 0L
     private val dnsExecutor = Executors.newCachedThreadPool { r ->
         Thread(r, "sentup-vpn-dns").apply { isDaemon = true }
     }
@@ -52,9 +55,6 @@ object VpnResilientNetwork {
     private val globalConnectionPool = ConnectionPool(12, SHARED_POOL_KEEP_ALIVE_SEC, TimeUnit.SECONDS)
     private val fallbackConnectionPool = ConnectionPool(6, 25L, TimeUnit.SECONDS)
     private val http1FallbackClients = Collections.synchronizedMap(
-        java.util.IdentityHashMap<OkHttpClient, OkHttpClient>()
-    )
-    private val http1NoProxyClients = Collections.synchronizedMap(
         java.util.IdentityHashMap<OkHttpClient, OkHttpClient>()
     )
     private val registeredPools: MutableSet<ConnectionPool> =
@@ -77,23 +77,14 @@ object VpnResilientNetwork {
         }
     }
 
-    // Separate numeric-IP clients for DoH fallback (1.1.1.1 / 8.8.8.8 never recurse through vpnSafeDns).
+    // Separate numeric-IP client for DoH fallback (1.1.1.1 / 8.8.8.8 never recurse through ipv4PreferredDns).
+    // Always uses safeProxySelector so proxy-based VPNs (Clash, v2ray, ByeDPI, Orbot) never leak IP.
     private val dohSystemProxyClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .proxySelector(safeProxySelector)
-            .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(2500, TimeUnit.MILLISECONDS)
-            .callTimeout(3000, TimeUnit.MILLISECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
-    }
-
-    private val dohDirectClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .proxy(Proxy.NO_PROXY)
-            .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(2500, TimeUnit.MILLISECONDS)
-            .callTimeout(3000, TimeUnit.MILLISECONDS)
+            .connectTimeout(1200, TimeUnit.MILLISECONDS)
+            .readTimeout(1500, TimeUnit.MILLISECONDS)
+            .callTimeout(1800, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
@@ -114,9 +105,9 @@ object VpnResilientNetwork {
         epoch.incrementAndGet()
         dnsCache.clear()
         forceDohHosts.clear()
+        dohBackoffUntilMs = 0L
         registeredPools.forEach { pool -> runCatching { pool.evictAll() } }
         runCatching { dohSystemProxyClient.connectionPool.evictAll() }
-        runCatching { dohDirectClient.connectionPool.evictAll() }
     }
 
     /**
@@ -190,55 +181,62 @@ object VpnResilientNetwork {
     private fun isUsablePublicAddress(addr: InetAddress): Boolean =
         !addr.isLoopbackAddress && !addr.isAnyLocalAddress && !addr.isLinkLocalAddress && !addr.isMulticastAddress
 
+    /** True for RFC 2544 198.18.0.0/15 used by Clash/sing-box/v2rayNG FakeIP DNS. */
+    private fun isFakeIpAddress(addr: InetAddress): Boolean {
+        if (addr !is Inet4Address) return false
+        val bytes = addr.address
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        return b0 == 198 && (b1 == 18 || b1 == 19)
+    }
+
     private fun fetchDohIpv4(hostname: String): List<InetAddress> {
+        val now = System.currentTimeMillis()
+        if (now < dohBackoffUntilMs) return emptyList()
         val encoded = Uri.encode(hostname)
         val endpoints = listOf(
             "https://1.1.1.1/dns-query?name=$encoded&type=A",
             "https://8.8.8.8/resolve?name=$encoded&type=A",
-            "https://1.0.0.1/dns-query?name=$encoded&type=A",
-            "https://8.8.4.4/resolve?name=$encoded&type=A",
         )
-        for (client in listOf(dohSystemProxyClient, dohDirectClient)) {
-            for (url in endpoints) {
-                try {
-                    val req = Request.Builder()
-                        .url(url)
-                        .header("Accept", "application/dns-json")
-                        .get()
-                        .build()
-                    val parsed = client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use emptyList()
-                        val body = resp.body?.string().orEmpty()
-                        val answers = JSONObject(body).optJSONArray("Answer") ?: return@use emptyList()
-                        buildList {
-                            for (i in 0 until answers.length()) {
-                                val entry = answers.optJSONObject(i) ?: continue
-                                // DNS type 1 = IPv4 A record
-                                if (entry.optInt("type") == 1) {
-                                    val ip = entry.optString("data").trim()
-                                    if (ip.isNotEmpty() && isNumericIpLiteral(ip)) {
-                                        runCatching { InetAddress.getByName(ip) }.getOrNull()
-                                            ?.takeIf(::isUsablePublicAddress)
-                                            ?.let { add(it) }
-                                    }
+        for (url in endpoints) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/dns-json")
+                    .get()
+                    .build()
+                val parsed = dohSystemProxyClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val body = resp.body?.string().orEmpty()
+                    val answers = JSONObject(body).optJSONArray("Answer") ?: return@use emptyList()
+                    buildList {
+                        for (i in 0 until answers.length()) {
+                            val entry = answers.optJSONObject(i) ?: continue
+                            // DNS type 1 = IPv4 A record
+                            if (entry.optInt("type") == 1) {
+                                val ip = entry.optString("data").trim()
+                                if (ip.isNotEmpty() && isNumericIpLiteral(ip)) {
+                                    runCatching { InetAddress.getByName(ip) }.getOrNull()
+                                        ?.takeIf(::isUsablePublicAddress)
+                                        ?.let { add(it) }
                                 }
                             }
                         }
                     }
-                    if (parsed.isNotEmpty()) return parsed
-                } catch (_: Exception) {
-                    // Try next DoH resolver or transport path.
                 }
+                if (parsed.isNotEmpty()) return parsed
+            } catch (_: Exception) {
+                // Try next DoH resolver.
             }
         }
+        dohBackoffUntilMs = now + DOH_BACKOFF_MS
         return emptyList()
     }
 
     /**
-     * [Dns] resolver that enforces bounded system lookup timeouts, sorts IPv4 ahead of IPv6,
-     * caches lookups briefly, and automatically falls back to direct-IP DNS-over-HTTPS
-     * (`1.1.1.1` / `8.8.8.8` / `1.0.0.1` / `8.8.4.4`) when a VPN tunnel drops UDP DNS,
-     * returns poisoned addresses, or exposes only IPv6.
+     * [Dns] resolver that enforces bounded system lookup timeouts, preserves FakeIP
+     * VPN DNS addresses, sorts IPv4 ahead of IPv6, caches lookups briefly, and falls
+     * back to DNS-over-HTTPS when UDP DNS drops or returns IPv6-only.
      */
     val ipv4PreferredDns: Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
@@ -254,6 +252,14 @@ object VpnResilientNetwork {
                 }
             }
 
+            val sysAddresses = systemLookupTimed(hostname).orEmpty().filter(::isUsablePublicAddress)
+            // Never bypass a FakeIP VPN tunnel (Clash / sing-box / NekoBox) with DoH.
+            if (sysAddresses.any(::isFakeIpAddress)) {
+                val fakePreferred = preferIpv4Addresses(sysAddresses)
+                dnsCache[hostname] = CachedDnsEntry(fakePreferred, now)
+                return fakePreferred
+            }
+
             if (forceDoh) {
                 val dohFirst = fetchDohIpv4(hostname)
                 if (dohFirst.isNotEmpty()) {
@@ -262,7 +268,6 @@ object VpnResilientNetwork {
                 }
             }
 
-            val sysAddresses = systemLookupTimed(hostname).orEmpty().filter(::isUsablePublicAddress)
             val hasIpv4 = sysAddresses.any { it is Inet4Address }
             val resolved = if (hasIpv4) {
                 preferIpv4Addresses(sysAddresses)
@@ -298,6 +303,7 @@ object VpnResilientNetwork {
     private fun http1FallbackClient(baseClient: OkHttpClient): OkHttpClient =
         synchronized(http1FallbackClients) {
             http1FallbackClients.getOrPut(baseClient) {
+                val fallbackCallTimeout = maxOf(baseClient.callTimeoutMillis.toLong(), 15_000L)
                 baseClient.newBuilder()
                     .dns(ipv4PreferredDns)
                     .proxySelector(safeProxySelector)
@@ -306,30 +312,15 @@ object VpnResilientNetwork {
                     .retryOnConnectionFailure(true)
                     .connectTimeout(12, TimeUnit.SECONDS)
                     .readTimeout(20, TimeUnit.SECONDS)
-                    .build()
-            }
-        }
-
-    private fun http1NoProxyClient(baseClient: OkHttpClient): OkHttpClient =
-        synchronized(http1NoProxyClients) {
-            http1NoProxyClients.getOrPut(baseClient) {
-                baseClient.newBuilder()
-                    .dns(ipv4PreferredDns)
-                    .proxy(Proxy.NO_PROXY)
-                    .connectionPool(fallbackConnectionPool)
-                    .protocols(listOf(Protocol.HTTP_1_1))
-                    .retryOnConnectionFailure(true)
-                    .connectTimeout(12, TimeUnit.SECONDS)
-                    .readTimeout(20, TimeUnit.SECONDS)
+                    .callTimeout(fallbackCallTimeout, TimeUnit.MILLISECONDS)
                     .build()
             }
         }
 
     /**
      * Executes [request] with automatic VPN recovery: if the pooled HTTP/2 or DNS path throws an
-     * [IOException] (socket reset, stall, handshake glitch, poisoned DNS), evicts stale pools,
-     * invalidates host DNS toward DoH, and retries over HTTP/1.1 (then direct [Proxy.NO_PROXY] if
-     * a system proxy blocked the path).
+     * [IOException] (socket reset, stall, handshake glitch), evicts stale pools, optionally
+     * falls back to DoH on DNS failure, and retries over HTTP/1.1 without bypassing VPN proxies.
      */
     @Throws(IOException::class)
     fun executeResilient(baseClient: OkHttpClient, request: Request): okhttp3.Response {
@@ -342,19 +333,10 @@ object VpnResilientNetwork {
             if (request.body?.isOneShot() == true) {
                 throw firstError
             }
-            invalidateHostDns(request.url.host, preferDoh = true)
+            invalidateHostDns(request.url.host, preferDoh = firstError is UnknownHostException)
             runCatching { baseClient.connectionPool.evictAll() }
             runCatching { fallbackConnectionPool.evictAll() }
-            try {
-                return http1FallbackClient(baseClient).newCall(request).execute()
-            } catch (secondError: IOException) {
-                val hasCustomProxy = runCatching {
-                    val proxies = safeProxySelector.select(request.url.toUri())
-                    proxies.any { it.type() != Proxy.Type.DIRECT }
-                }.getOrDefault(false)
-                if (!hasCustomProxy) throw secondError
-                return http1NoProxyClient(baseClient).newCall(request).execute()
-            }
+            return http1FallbackClient(baseClient).newCall(request).execute()
         }
     }
 

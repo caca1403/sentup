@@ -146,6 +146,7 @@ internal fun extractVideoId(url: String): String {
     val patterns = listOf(
         Regex("watch\\?v=([a-zA-Z0-9_-]+)"),
         Regex("youtu\\.be/([a-zA-Z0-9_-]+)"),
+        Regex("youtube\\.com/shorts/([a-zA-Z0-9_-]+)"),
         Regex("youtube\\.com/embed/([a-zA-Z0-9_-]+)"),
         Regex("music\\.youtube\\.com/watch\\?v=([a-zA-Z0-9_-]+)")
     )

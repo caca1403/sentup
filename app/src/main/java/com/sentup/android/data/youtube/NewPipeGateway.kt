@@ -56,19 +56,33 @@ internal class NewPipeGateway(
      * changed; the language stays English for the same reason as the InnerTube
      * context (see ThemePreferences.resolveContentRegion).
      */
+    /**
+     * Synchronizes NewPipe's global singleton country with the active network
+     * (VPN exit country when on VPN with Automatic region, else device/chosen
+     * content region) so neither search nor stream fallback gets stuck on the
+     * pre-VPN country.
+     */
+    fun syncLocalizationForCurrentNetwork() {
+        val region = http.detectedVpnRegion() ?: http.contentRegion()
+        if (region != appliedNewPipeRegion) {
+            synchronized(newPipeInitLock) {
+                if (region != appliedNewPipeRegion) {
+                    NewPipe.setupLocalization(
+                        Localization("en", region),
+                        ContentCountry(region)
+                    )
+                    appliedNewPipeRegion = region
+                }
+            }
+        }
+    }
+
     fun regionalSearchExtractor(
         query: String,
         filters: List<String>,
         sort: String,
     ): SearchExtractor {
-        val region = http.contentRegion()
-        if (region != appliedNewPipeRegion) {
-            NewPipe.setupLocalization(
-                Localization("en", region),
-                ContentCountry(region)
-            )
-            appliedNewPipeRegion = region
-        }
+        syncLocalizationForCurrentNetwork()
         return youtubeService.getSearchExtractor(query, filters, sort)
     }
 
@@ -126,7 +140,8 @@ internal fun List<InfoItem>.toVideoItems(context: Context): List<VideoItem> =
                 viewCount = item.viewCount,
                 uploadedDate = item.textualUploadDate,
                 isLive = item.streamType == StreamType.LIVE_STREAM || item.streamType == StreamType.AUDIO_LIVE_STREAM,
-                subscriberCount = null
+                subscriberCount = null,
+                isShort = item.isShortFormContent
             )
         } catch (e: Exception) {
             null

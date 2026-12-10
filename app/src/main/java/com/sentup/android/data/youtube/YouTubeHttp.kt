@@ -8,6 +8,7 @@ import com.sentup.android.data.VpnResilientNetwork
 import com.sentup.android.data.YouTubeAuthUtils
 import com.sentup.android.data.YouTubeRequestLedger
 import com.sentup.android.data.YouTubeSession
+import com.sentup.android.data.isVpnActive
 import com.sentup.android.data.stream.VisitorIdentity
 import com.sentup.android.util.KLog
 import java.io.File
@@ -63,9 +64,9 @@ internal class YouTubeHttp(
     // defeated by a thread blocked inside execute(). Tuned to survive higher
     // VPN TLS RTT while still fitting inside MusicService's resolution budget.
     val streamResolveClient = okHttpClient.newBuilder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(9, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(13, TimeUnit.SECONDS)
         .build()
 
     // The client NewPipe's downloader runs on. It needs its own callTimeout for
@@ -92,11 +93,55 @@ internal class YouTubeHttp(
         pageHttp = okHttpClient,
         webClientVersion = WEB_VERSION,
         browserUserAgent = BROWSER_USER_AGENT,
-        region = ::contentRegion,
+        region = ::effectiveGl,
+        onDetectedRegion = ::noteDetectedVpnRegion,
     )
 
     /** The country every InnerTube context and NewPipe search ranks for. */
     fun contentRegion(): String = ThemePreferences.resolveContentRegion(context)
+
+    /**
+     * Country sent in InnerTube `gl`. Returns null on VPN when region is set to
+     * Automatic so YouTube geolocates the VPN exit IP instead of enforcing the
+     * device locale's geo restrictions.
+     */
+    fun effectiveGl(): String? {
+        ThemePreferences.explicitContentRegion(context)?.let { return it }
+        if (isVpnActive(context)) return null
+        return ThemePreferences.deviceRegion() ?: "US"
+    }
+
+    /**
+     * Resolves the 2-letter exit country over the current VPN for paths that
+     * require an explicit region code (NewPipe global localization).
+     */
+    fun detectedVpnRegion(): String? {
+        ThemePreferences.explicitContentRegion(context)?.let { return it }
+        if (!isVpnActive(context)) return contentRegion()
+        val currentEpoch = VpnResilientNetwork.currentEpoch()
+        if (detectedVpnEpoch == currentEpoch && detectedVpnCountry != null) {
+            return detectedVpnCountry
+        }
+        return runCatching {
+            val request = Request.Builder()
+                .url("https://www.youtube.com/")
+                .addHeader("User-Agent", BROWSER_USER_AGENT)
+                .addHeader("Accept-Language", "en-US,en;q=0.9")
+                .build()
+            val html = VpnResilientNetwork.executeResilient(okHttpClient, request)
+                .use { it.body?.string().orEmpty() }
+            BOOTSTRAP_GL_REGEX.find(html)?.groupValues?.get(1)?.also { gl ->
+                noteDetectedVpnRegion(gl)
+            }
+        }.getOrNull() ?: "US"
+    }
+
+    private fun noteDetectedVpnRegion(gl: String) {
+        if (gl.length == 2 && gl.all { it in 'A'..'Z' }) {
+            detectedVpnCountry = gl
+            detectedVpnEpoch = VpnResilientNetwork.currentEpoch()
+        }
+    }
 
     /**
      * Read YouTube's own verdict on the session out of a response.
@@ -127,7 +172,13 @@ internal class YouTubeHttp(
     }
 
     internal companion object {
+        @Volatile private var detectedVpnCountry: String? = null
+        @Volatile private var detectedVpnEpoch: Long = -1L
+        private val BOOTSTRAP_GL_REGEX = Regex("\"INNERTUBE_CONTEXT_GL\":\"([A-Z]{2})\"")
+
         fun evictConnections() {
+            detectedVpnCountry = null
+            detectedVpnEpoch = -1L
             sharedConnectionPool.evictAll()
             VpnResilientNetwork.evictAllConnections()
         }

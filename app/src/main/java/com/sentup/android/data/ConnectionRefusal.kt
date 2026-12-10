@@ -5,7 +5,10 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.datasource.HttpDataSource
+import java.net.Inet4Address
 
 /**
  * Why YouTube refused a playback, when the refusal is about the connection
@@ -35,24 +38,51 @@ enum class NetworkKind { MOBILE, WIFI, VPN, OTHER }
 data class ConnectionAdvice(val refusal: ConnectionRefusal, val network: NetworkKind)
 
 /**
+ * Resolution error carrying structured classification so [connectionAdviceFor]
+ * never mislabels a genuine geo-block or generic timeout as a VPN bot check.
+ */
+class StreamResolutionException(
+    message: String,
+    val isBotCheck: Boolean = false,
+    val isGeoBlocked: Boolean = false,
+    cause: Throwable? = null,
+) : Exception(message, cause)
+
+/**
  * Advice for [error], or null when it is an ordinary failure that must keep its
- * own message - an unavailable or private video, a decoder error, or being
- * offline, where "change network" would be wrong.
- *
- * Classified from what reached the screen plus the process-wide verdicts at
- * that moment, rather than at each of the many places a ViewModel sets an
- * error: the verdicts are armed during the resolution that produced it.
+ * own message - an unavailable or private video, a geo-block, a decoder error,
+ * or being offline, where "change network" would be wrong.
  */
 fun connectionAdviceFor(context: Context, error: Throwable): ConnectionAdvice? {
+    if (generateSequence(error) { it.cause }.take(8).any {
+            it is java.net.SocketTimeoutException || it is kotlinx.coroutines.TimeoutCancellationException
+        }
+    ) {
+        return null
+    }
     val network = currentNetworkKind(context) ?: return null
     val status = httpStatusOf(error)
     val refusal = when {
+        error is StreamResolutionException -> when {
+            error.isGeoBlocked -> return null
+            error.isBotCheck -> ConnectionRefusal.BOT_CHECK
+            status == 429 || YouTubeRateLimit.isHeld() -> ConnectionRefusal.RATE_LIMITED
+            status == 403 -> ConnectionRefusal.STREAM_REFUSED
+            else -> return null
+        }
         status == 429 || YouTubeRateLimit.isHeld() -> ConnectionRefusal.RATE_LIMITED
         status == 403 -> ConnectionRefusal.STREAM_REFUSED
         YouTubeRepository.isBotCheckVerdictActive() -> ConnectionRefusal.BOT_CHECK
         else -> return null
     }
     return ConnectionAdvice(refusal, network)
+}
+
+/** True when Android's active default network rides over a VPN transport. */
+fun isVpnActive(context: Context): Boolean {
+    val manager = context.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return false
+    val caps = manager.getNetworkCapabilities(manager.activeNetwork ?: return false) ?: return false
+    return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
 }
 
 /** The HTTP status behind a Media3 source failure, if there was one. */
@@ -109,6 +139,7 @@ fun currentNetworkKind(context: Context): NetworkKind? {
  */
 class NetworkChangeWatcher(context: Context, private val onChanged: () -> Unit) {
     private val manager = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var callback: ConnectivityManager.NetworkCallback? = null
 
     @Volatile
@@ -119,6 +150,21 @@ class NetworkChangeWatcher(context: Context, private val onChanged: () -> Unit) 
 
     @Volatile
     private var currentLinkSignature: String = ""
+
+    @Volatile
+    private var lastTriggerAtMs: Long = 0L
+
+    private val pendingNotify = Runnable {
+        lastTriggerAtMs = android.os.SystemClock.elapsedRealtime()
+        onChanged()
+    }
+
+    private fun scheduleChanged() {
+        mainHandler.removeCallbacks(pendingNotify)
+        val elapsedSinceLast = android.os.SystemClock.elapsedRealtime() - lastTriggerAtMs
+        val delayMs = maxOf(DEBOUNCE_MS, MIN_TRIGGER_INTERVAL_MS - elapsedSinceLast)
+        mainHandler.postDelayed(pendingNotify, delayMs)
+    }
 
     fun start() {
         if (callback != null || manager == null) return
@@ -141,7 +187,7 @@ class NetworkChangeWatcher(context: Context, private val onChanged: () -> Unit) 
                 current = network
                 currentIsVpn = isVpn
                 currentLinkSignature = manager.getLinkProperties(network)?.let(::linkSignature).orEmpty()
-                onChanged()
+                scheduleChanged()
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
@@ -151,7 +197,7 @@ class NetworkChangeWatcher(context: Context, private val onChanged: () -> Unit) 
                 current = network
                 currentIsVpn = isVpn
                 currentLinkSignature = manager.getLinkProperties(network)?.let(::linkSignature).orEmpty()
-                onChanged()
+                scheduleChanged()
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
@@ -162,14 +208,13 @@ class NetworkChangeWatcher(context: Context, private val onChanged: () -> Unit) 
                 current = network
                 currentIsVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 currentLinkSignature = sig
-                onChanged()
+                scheduleChanged()
             }
 
             override fun onLost(network: Network) {
                 if (network == current) {
                     current = null
                     currentLinkSignature = ""
-                    onChanged()
                 }
             }
         }
@@ -181,14 +226,26 @@ class NetworkChangeWatcher(context: Context, private val onChanged: () -> Unit) 
     private fun linkSignature(lp: LinkProperties): String = buildString {
         append(lp.interfaceName.orEmpty())
         append('|')
-        lp.linkAddresses.forEach { append(it.address.hostAddress.orEmpty()).append(',') }
-        append('|')
-        lp.dnsServers.forEach { append(it.hostAddress.orEmpty()).append(',') }
+        // Ignore transient link-local IPv6 addresses and DNS reordering from VPN rekeys.
+        lp.linkAddresses
+            .asSequence()
+            .map { it.address }
+            .filter { !it.isLinkLocalAddress }
+            .sortedBy { if (it is Inet4Address) 0 else 1 }
+            .mapNotNull { it.hostAddress }
+            .sorted()
+            .forEach { append(it).append(',') }
     }
 
     fun stop() {
+        mainHandler.removeCallbacks(pendingNotify)
         val watch = callback ?: return
         callback = null
         runCatching { manager?.unregisterNetworkCallback(watch) }
+    }
+
+    private companion object {
+        const val DEBOUNCE_MS = 1_500L
+        const val MIN_TRIGGER_INTERVAL_MS = 4_000L
     }
 }

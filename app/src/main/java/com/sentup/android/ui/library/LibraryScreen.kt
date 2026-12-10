@@ -268,6 +268,8 @@ fun LibraryContent(
     // that tab rather than on the Library root. Set with the hand-off that
     // opened it, cleared when back leaves.
     var returnsToCaller by remember { mutableStateOf(false) }
+    var openedFromArtist by remember { mutableStateOf(false) }
+    var artistBackStack by remember { mutableStateOf<List<Pair<String, String?>>>(emptyList()) }
     var selectedAlbumName by remember { mutableStateOf<String?>(null) }
     var selectedAlbumSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
 
@@ -276,6 +278,8 @@ fun LibraryContent(
         if (initialArtist != null) {
             selectedArtistName = initialArtist
             selectedArtistId = null
+            openedFromArtist = false
+            artistBackStack = emptyList()
             returnsToCaller = initialReturnToCaller
             currentRoute = LibraryRoute.Artist
             onInitialArtistConsumed()
@@ -286,6 +290,8 @@ fun LibraryContent(
     LaunchedEffect(initialPlaylist) {
         if (initialPlaylist != null) {
             selectedPlaylist = initialPlaylist
+            openedFromArtist = false
+            artistBackStack = emptyList()
             returnsToCaller = initialReturnToCaller
             currentRoute = LibraryRoute.Playlist
             onInitialPlaylistConsumed()
@@ -305,6 +311,8 @@ fun LibraryContent(
             if (albumSongs.isNotEmpty()) {
                 selectedAlbumName = initialAlbum
                 selectedAlbumSongs = albumSongs
+                openedFromArtist = false
+                artistBackStack = emptyList()
                 returnsToCaller = initialReturnToCaller
                 currentRoute = LibraryRoute.Album
                 onInitialAlbumConsumed()
@@ -339,14 +347,29 @@ fun LibraryContent(
     fun back() {
         if (currentRoute == LibraryRoute.ImportSongs || currentRoute == LibraryRoute.AddSongs) {
             currentRoute = LibraryRoute.Playlist
+        } else if ((currentRoute == LibraryRoute.Album || currentRoute == LibraryRoute.Playlist) &&
+            openedFromArtist && selectedArtistName != null
+        ) {
+            openedFromArtist = false
+            currentRoute = LibraryRoute.Artist
+        } else if (currentRoute == LibraryRoute.Artist && artistBackStack.isNotEmpty()) {
+            val (prevName, prevId) = artistBackStack.last()
+            artistBackStack = artistBackStack.dropLast(1)
+            selectedArtistName = prevName
+            selectedArtistId = prevId
+            currentRoute = LibraryRoute.Artist
         } else if (currentRoute == LibraryRoute.Playlist && playlistOpenedFromFolder && selectedFolderId != null) {
             playlistOpenedFromFolder = false
             currentRoute = LibraryRoute.PlaylistFolder
         } else if (returnsToCaller) {
             returnsToCaller = false
+            openedFromArtist = false
+            artistBackStack = emptyList()
             onReturnToCaller()
         } else {
             playlistOpenedFromFolder = false
+            openedFromArtist = false
+            artistBackStack = emptyList()
             currentRoute = LibraryRoute.Main
         }
     }
@@ -365,17 +388,23 @@ fun LibraryContent(
                 onNavigateToPlaylist = { playlist ->
                     selectedPlaylist = playlist
                     playlistOpenedFromFolder = false
+                    openedFromArtist = false
+                    artistBackStack = emptyList()
                     currentRoute = LibraryRoute.Playlist
                 },
                 playlistFolderStore = playlistFolderStore,
                 onNavigateToPlaylistFolder = { folderId ->
                     selectedFolderId = folderId
                     playlistOpenedFromFolder = false
+                    openedFromArtist = false
+                    artistBackStack = emptyList()
                     currentRoute = LibraryRoute.PlaylistFolder
                 },
                 onNavigateToArtist = { artist ->
                     selectedArtistName = artist
                     selectedArtistId = null
+                    openedFromArtist = false
+                    artistBackStack = emptyList()
                     returnsToCaller = false
                     currentRoute = LibraryRoute.Artist
                 },
@@ -385,12 +414,16 @@ fun LibraryContent(
                 onNavigateToFollowedArtist = { artist ->
                     selectedArtistName = artist.name
                     selectedArtistId = artist.id.takeIf { it.startsWith("UC") }
+                    openedFromArtist = false
+                    artistBackStack = emptyList()
                     returnsToCaller = false
                     currentRoute = LibraryRoute.Artist
                 },
                 onNavigateToAlbum = { album, songs ->
                     selectedAlbumName = album
                     selectedAlbumSongs = songs
+                    openedFromArtist = false
+                    artistBackStack = emptyList()
                     currentRoute = LibraryRoute.Album
                 },
                 onNavigateToStats = {
@@ -480,11 +513,14 @@ fun LibraryContent(
                         onShuffleQueue = onShuffleQueue,
                         onSongClick = onSongClick,
                         onAlbumClick = { album, songs ->
+                            openedFromArtist = true
                             selectedAlbumName = album
                             selectedAlbumSongs = songs
                             currentRoute = LibraryRoute.Album
                         },
                         onOpenAlbum = { albumItem ->
+                            openedFromArtist = true
+                            playlistOpenedFromFolder = false
                             selectedPlaylist = albumItem
                             currentRoute = LibraryRoute.Playlist
                         },
@@ -492,11 +528,15 @@ fun LibraryContent(
                         onSongLongPress = onSongLongPress,
                         onOpenChannel = onOpenChannel,
                         onOpenArtist = { name, id ->
+                            artistBackStack = artistBackStack + (artist to selectedArtistId)
+                            openedFromArtist = false
                             selectedArtistName = name
                             selectedArtistId = id
                             currentRoute = LibraryRoute.Artist
                         },
                         onOpenPlaylist = { playlist ->
+                            openedFromArtist = true
+                            playlistOpenedFromFolder = false
                             selectedPlaylist = playlist
                             currentRoute = LibraryRoute.Playlist
                         }
@@ -621,6 +661,7 @@ fun LibraryContent(
                         onBack = { back() },
                         onPlaylistClick = { playlist ->
                             selectedPlaylist = playlist
+                            openedFromArtist = false
                             playlistOpenedFromFolder = true
                             currentRoute = LibraryRoute.Playlist
                         },
@@ -738,7 +779,9 @@ fun LibraryContent(
         // peel shows, so they are not previewed either.
         previewable = currentRoute != LibraryRoute.Main && !returnsToCaller &&
             currentRoute != LibraryRoute.ImportSongs && currentRoute != LibraryRoute.AddSongs &&
-            !(currentRoute == LibraryRoute.Playlist && playlistOpenedFromFolder),
+            !(currentRoute == LibraryRoute.Playlist && playlistOpenedFromFolder) &&
+            !((currentRoute == LibraryRoute.Album || currentRoute == LibraryRoute.Playlist) && openedFromArtist) &&
+            !(currentRoute == LibraryRoute.Artist && artistBackStack.isNotEmpty()),
         background = mainScreen
     ) { committedByGesture ->
     AnimatedContent(
@@ -1222,7 +1265,6 @@ private fun LibrarySingleFlow(
         }
     }
     var showCleanerSheet by remember { mutableStateOf(false) }
-    var showNeuralLabSheet by remember { mutableStateOf(false) }
     var showFolderExportImportDialog by remember { mutableStateOf(false) }
     var showAddSelectedToFolderDialog by remember { mutableStateOf(false) }
     var showGenreClusterSheet by remember { mutableStateOf(false) }
@@ -1515,7 +1557,7 @@ private fun LibrarySingleFlow(
                         playCounts = playCounts,
                         onOpenMixMaker = { showAutonomousMixMaker = true },
                         onSearchArtists = { query -> viewModel.searchArtists(query) },
-                        onGenerateOnlineMix = { prompt, genreLabel, focusLabel, pickedArtists, targetCount, perArtistCount ->
+                        onGenerateOnlineMix = { prompt, genreLabel, focusLabel, pickedArtists, targetCount, perArtistCount, nliAnalysis ->
                             val safePerArtist = perArtistCount.coerceIn(1, 100)
                             val fetched = mutableListOf<Song>()
                             if (pickedArtists.isNotEmpty()) {
@@ -1540,6 +1582,10 @@ private fun LibrarySingleFlow(
                                     }
                                     fetched += artistTracks.values.take(safePerArtist)
                                 }
+                            } else if (nliAnalysis != null) {
+                                nliAnalysis.searchQueries.forEach { query ->
+                                    fetched += runCatching { viewModel.searchYouTube(query) }.getOrDefault(emptyList())
+                                }
                             } else {
                                 val q = buildString {
                                     if (prompt.isNotBlank()) {
@@ -1558,12 +1604,23 @@ private fun LibrarySingleFlow(
                                 }.trim()
                                 fetched += viewModel.searchYouTube(q)
                             }
-                            val effectiveLimit = if (pickedArtists.isNotEmpty()) {
-                                (pickedArtists.size * safePerArtist).coerceIn(targetCount, 400)
+                            if (pickedArtists.isEmpty() && nliAnalysis != null) {
+                                // Already NLI-ranked & artist-spaced above
+                                val spacedPool = (fetched + combinedPool)
+                                    .distinctBy { it.id }
+                                    .sortedByDescending {
+                                        com.sentup.android.ml.ZeroShotMoodNliEngine.scoreSongForAnalysis(it, nliAnalysis)
+                                    }
+                                    .take(targetCount.coerceIn(12, 80))
+                                com.sentup.android.data.SmartMixRules.artistSpaced(spacedPool, System.currentTimeMillis())
                             } else {
-                                targetCount.coerceIn(10, 120)
+                                val effectiveLimit = if (pickedArtists.isNotEmpty()) {
+                                    (pickedArtists.size * safePerArtist).coerceIn(targetCount, 400)
+                                } else {
+                                    targetCount.coerceIn(10, 120)
+                                }
+                                fetched.distinctBy { it.id }.shuffled().take(effectiveLimit)
                             }
-                            fetched.distinctBy { it.id }.shuffled().take(effectiveLimit)
                         },
                         onPlayMix = { queue -> onPlayQueue(queue, queue.firstOrNull()) },
                         onShuffleMix = onShuffleQueue,
@@ -1608,22 +1665,58 @@ private fun LibrarySingleFlow(
 
             if (viewMode == LibraryViewMode.Folders) {
                 item(key = "folder_source_tabs") {
-                    Row(
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = SentupGroup.inset, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = SentupGroup.inset, vertical = 4.dp)
                     ) {
-                        FilterChip(
-                            selected = folderSourceTab == FolderSourceTab.Custom,
-                            onClick = { folderSourceTab = FolderSourceTab.Custom },
-                            label = { Text(stringResource(R.string.lib_folders_custom)) }
-                        )
-                        FilterChip(
-                            selected = folderSourceTab == FolderSourceTab.ChannelsAuto,
-                            onClick = { folderSourceTab = FolderSourceTab.ChannelsAuto },
-                            label = { Text(stringResource(R.string.lib_folders_auto)) }
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                Triple(FolderSourceTab.Custom, stringResource(R.string.lib_folders_custom), Icons.Rounded.FolderOpen),
+                                Triple(FolderSourceTab.ChannelsAuto, stringResource(R.string.lib_folders_auto), Icons.Rounded.AutoAwesome)
+                            ).forEach { (tab, label, icon) ->
+                                val selected = folderSourceTab == tab
+                                val segColor by animateColorAsState(
+                                    targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    label = "folderSourceSeg"
+                                )
+                                Surface(
+                                    onClick = { folderSourceTab = tab },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = segColor,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 if (folderSourceTab == FolderSourceTab.Custom) {
@@ -2608,11 +2701,6 @@ private fun LibrarySingleFlow(
                 onSeekToTimestamp?.invoke(targetSong, posMs)
                 trackToolsTargetSong = null
             },
-            allSongs = librarySongs,
-            onPlaySimilar = { queue ->
-                trackToolsTargetSong = null
-                onPlayQueue(queue, queue.firstOrNull())
-            },
             onDismiss = { trackToolsTargetSong = null }
         )
     }
@@ -2636,18 +2724,6 @@ private fun LibrarySingleFlow(
             exportedJson = customFolderStore.exportFoldersJson(),
             onImportJson = { raw -> customFolderStore.importFoldersJson(raw) },
             onDismiss = { showFolderExportImportDialog = false }
-        )
-    }
-
-    if (showNeuralLabSheet) {
-        val recentSongs by viewModel.recentlyPlayed.collectAsState()
-        NeuralLabSheet(
-            songs = librarySongs,
-            customFolders = customFolders,
-            playCounts = playCounts,
-            recentlyPlayed = recentSongs,
-            onPlayQueue = onPlayQueue,
-            onDismiss = { showNeuralLabSheet = false }
         )
     }
 

@@ -31,8 +31,8 @@ android {
         // platform did not gain until API 33.
         minSdk = 30
         targetSdk = 36
-        versionCode = 47
-        versionName = "13.4"
+        versionCode = 48
+        versionName = "13.5"
         manifestPlaceholders["appLabel"] = "@string/app_name"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -232,6 +232,7 @@ dependencies {
     // Local files may carry lyrics in ID3, Vorbis/FLAC, MP4 and other tag
     // formats. Keep that container-specific parsing out of the player.
     implementation(libs.jaudiotagger)
+    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockito.core)

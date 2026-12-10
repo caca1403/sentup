@@ -81,6 +81,7 @@ internal fun readPlayerAnswer(httpCode: Int, body: String): PlayerAnswer {
 internal class PlayerApi(
     private val http: OkHttpClient,
     private val apiKey: String,
+    private val region: () -> String? = { null },
 ) {
     suspend fun player(
         videoId: String,
@@ -111,8 +112,10 @@ internal class PlayerApi(
             put("clientName", client.name)
             put("clientVersion", client.version)
             put("hl", com.sentup.android.data.youtube.apiHl())
-            put("gl", "US")
-            put("utcOffsetMinutes", 0)
+            region()?.let {
+                put("gl", it)
+                put("utcOffsetMinutes", 0)
+            }
             if (visitorData.isNotBlank()) put("visitorData", visitorData)
             client.fields.forEach { (key, value) -> put(key, value) }
         }

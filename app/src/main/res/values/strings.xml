@@ -1960,6 +1960,7 @@
     <string name="searching_albums">Searching Albums...</string>
     <string name="searching_playlists">Searching Playlists...</string>
     <string name="searching_videos">Searching Videos...</string>
+    <string name="searching_shorts">Searching Shorts...</string>
     <string name="topic_gaming">Gaming</string>
     <string name="topic_music">Music</string>
     <string name="topic_news">News</string>
@@ -2015,6 +2016,8 @@
     <string name="cat_albums">Albums</string>
     <string name="cat_playlists">Playlists</string>
     <string name="cat_videos">Videos</string>
+    <string name="cat_shorts">Shorts</string>
+    <string name="search_shorts_shelf">Shorts</string>
     <string name="cat_channels">Channels</string>
     <string name="link_detected">YouTube link detected</string>
     <string name="link_ready_to_play">Ready to play</string>
@@ -2981,4 +2984,11 @@
     <string name="pl_filter_no_matches">No folders or playlists match these filters.</string>
     <string name="pl_view_grid">Grid view</string>
     <string name="pl_view_list">List view</string>
+    <string name="explore_load_more">Load more videos</string>
+    <string name="explore_loading_more">Loading more videos...</string>
+    <string name="explore_all_loaded">All matching videos loaded</string>
+    <string name="explore_preset_video_count">%d videos</string>
+    <string name="explore_channel_external">External</string>
+    <string name="subs_folder_external_banner">This folder has %d unsubscribed channel(s).</string>
+    <string name="subs_folder_open_in_explore">Open in Explore</string>
 </resources>

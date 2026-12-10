@@ -1615,10 +1615,16 @@ class MusicService : MediaLibraryService() {
                 KLog.e(TAG, "Resolution: Timed out for $videoId")
                 buildMediaItemWithUri(originalItem, Uri.parse("error://$RESOLUTION_TIMEOUT_HOST/$videoId"))
             } else {
-                KLog.e(TAG, "Resolution: Failed for $videoId")
-                // Return an item with a special error URI instead of the placeholder
-                // This breaks the loop because isPlaceholder() will be false.
-                buildMediaItemWithUri(originalItem, Uri.parse("error://resolution_failed/$videoId"))
+                val resErr = result.exceptionOrNull() as? com.sentup.android.data.StreamResolutionException
+                if (resErr?.isGeoBlocked == true) {
+                    KLog.w(TAG, "Resolution: Geo-blocked for $videoId")
+                    buildMediaItemWithUri(originalItem, Uri.parse("error://geoblocked/$videoId"))
+                } else {
+                    KLog.e(TAG, "Resolution: Failed for $videoId")
+                    // Return an item with a special error URI instead of the placeholder
+                    // This breaks the loop because isPlaceholder() will be false.
+                    buildMediaItemWithUri(originalItem, Uri.parse("error://resolution_failed/$videoId"))
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -1699,6 +1705,12 @@ class MusicService : MediaLibraryService() {
         // refused. The player stays on this song: skipping or tapping another
         // one still resolves it, and after the verdict expires this retries
         // normally.
+        if (uri?.scheme == "error" && uri.host == "geoblocked") {
+            KLog.w(TAG, "Error: $videoId geo-blocked; skipping")
+            skipAfterFailure(currentItem)
+            return
+        }
+
         if (uri?.scheme == "error" && YouTubeRepository.isBotCheckVerdictActive()) {
             KLog.w(TAG, "Error: $videoId refused by YouTube's bot check; not retrying or skipping")
             announcePlaybackFailure(currentItem, FAILURE_REFUSED)

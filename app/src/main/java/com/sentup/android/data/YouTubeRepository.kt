@@ -16,6 +16,7 @@ import com.sentup.android.data.stream.userAgentForStreamClient
 import com.sentup.android.data.youtube.AccountChannels
 import com.sentup.android.data.youtube.BROWSER_USER_AGENT
 import com.sentup.android.data.youtube.CaptionTracks
+import com.sentup.android.data.youtube.ChannelExplorePage
 import com.sentup.android.data.youtube.ChannelPages
 import com.sentup.android.data.youtube.ChannelProfile
 import com.sentup.android.data.youtube.CommentThreads
@@ -74,14 +75,14 @@ class YouTubeRepository(private val context: Context) {
 
     // --- YouTube Music ---
     private val musicSearch = MusicSearch(musicApi, newPipeGateway)
-    private val musicPlaylists = MusicPlaylists(musicApi, sessionManager, accountChannels)
+    private val musicPlaylists = MusicPlaylists(musicApi, sessionManager, accountChannels, newPipeGateway::syncLocalizationForCurrentNetwork)
     private val musicBrowse = MusicBrowse(http, musicApi, musicSearch, musicPlaylists, sessionManager)
 
     // --- YouTube ---
     private val videoSearch = VideoSearch(context, webApi, newPipeGateway)
     private val watchPage = WatchPage(webApi, sessionManager)
     private val videoFeeds = VideoFeeds(context, http, webApi, videoSearch, watchPage, sessionManager, accountChannels)
-    private val videoPlaylists = VideoPlaylists(context, webApi, sessionManager, accountChannels)
+    private val videoPlaylists = VideoPlaylists(context, webApi, sessionManager, accountChannels, newPipeGateway::syncLocalizationForCurrentNetwork)
     private val liveChat = LiveChat(webApi, watchPage, sessionManager)
     private val commentThreads = CommentThreads(webApi, sessionManager)
     private val channelPages = ChannelPages(webApi, sessionManager)
@@ -94,14 +95,14 @@ class YouTubeRepository(private val context: Context) {
     // --- Streams and captions ---
     private val playerSession = PlayerSession(
         http.visitorIdentity,
-        PlayerApi(http.streamResolveClient, INNER_TUBE_API_KEY),
+        PlayerApi(http.streamResolveClient, INNER_TUBE_API_KEY, http::effectiveGl),
         StreamProbe(http.streamResolveClient, BROWSER_USER_AGENT),
     )
     private val captionTracks = CaptionTracks(playerSession, http)
     private val playerHarvest = PlayerResponseHarvest(context, captionTracks)
     private val audioStreams = AudioStreamResolver(
         session = playerSession,
-        newPipe = NewPipeAudioSource(youtubeService, newPipeGateway.newPipeScope),
+        newPipe = NewPipeAudioSource(youtubeService, newPipeGateway.newPipeScope, newPipeGateway::syncLocalizationForCurrentNetwork),
         newPipeBudgetMs = NEWPIPE_STREAM_BUDGET_MS,
         onResponse = playerHarvest::harvestPlayerResponse,
         onLoudness = playerHarvest::cacheTrackLoudness,
@@ -112,6 +113,7 @@ class YouTubeRepository(private val context: Context) {
         youtubeService = youtubeService,
         onCaptions = { videoId, root -> captionTracks.cacheCaptionTracks(videoId, parseCaptionTracks(root)) },
         onResponse = playerHarvest::harvestPlayerResponse,
+        prepareNewPipe = newPipeGateway::syncLocalizationForCurrentNetwork,
     )
 
     companion object {
@@ -157,7 +159,7 @@ class YouTubeRepository(private val context: Context) {
         fun forgetConnectionVerdicts(context: Context? = null) {
             BotCheckVerdict.reset()
             YouTubeRateLimit.clear()
-            VideoStreamResolutionCache.clear()
+            VideoStreamResolutionCache.dropResolved()
             if (context != null) {
                 VisitorIdentity.forget(context)
             }
@@ -342,12 +344,28 @@ class YouTubeRepository(private val context: Context) {
     ): List<VideoItem> =
         videoSearch.searchVideos(query, dateFilter, sort)
 
+    suspend fun searchVideosPage(
+        query: String,
+        dateFilter: VideoSearchDateFilter = VideoSearchDateFilter.ANY,
+        sort: VideoSearchSort = VideoSearchSort.RELEVANCE,
+        shortsOnly: Boolean = false
+    ): VideoFeedPage =
+        videoSearch.searchVideosPage(query, dateFilter, sort, shortsOnly)
+
     suspend fun searchVideosNext(
         query: String,
         dateFilter: VideoSearchDateFilter = VideoSearchDateFilter.ANY,
         sort: VideoSearchSort = VideoSearchSort.RELEVANCE
     ): List<VideoItem> =
         videoSearch.searchVideosNext(query, dateFilter, sort)
+
+    suspend fun searchVideosPageNext(
+        query: String,
+        dateFilter: VideoSearchDateFilter = VideoSearchDateFilter.ANY,
+        sort: VideoSearchSort = VideoSearchSort.RELEVANCE,
+        shortsOnly: Boolean = false
+    ): VideoFeedPage =
+        videoSearch.searchVideosPageNext(query, dateFilter, sort, shortsOnly)
 
     suspend fun searchVideoPlaylists(query: String): List<VideoPlaylist> = videoSearch.searchVideoPlaylists(query)
 
@@ -526,6 +544,18 @@ class YouTubeRepository(private val context: Context) {
     suspend fun getChannelPosts(channelId: String): List<ChannelPost> = channelPages.getChannelPosts(channelId)
 
     suspend fun getChannelVideos(channel: SubscribedChannel): List<VideoItem> = channelPages.getChannelVideos(channel)
+
+    suspend fun getChannelExploreVideosPage(
+        channelId: String,
+        channelName: String? = null,
+        channelAvatarUrl: String? = null,
+        continuationToken: String? = null
+    ): ChannelExplorePage = channelPages.getChannelExploreVideosPage(
+        channelId = channelId,
+        channelName = channelName,
+        channelAvatarUrl = channelAvatarUrl,
+        continuationToken = continuationToken
+    )
 
     suspend fun getChannelMixPool(channel: SubscribedChannel): ChannelMixPool = channelPages.getChannelMixPool(channel)
 

@@ -33,4 +33,9 @@ class VideoSearchFiltersTest {
         val order = VideoSearchDateFilter.entries.map { it.name }
         assertEquals(listOf("ANY", "TODAY", "WEEK"), order.take(3))
     }
+
+    @Test
+    fun `shorts search filter param is raw base64 not url encoded`() {
+        assertEquals("EgIQCQ==", com.sentup.android.data.youtube.SHORTS_FILTER_PARAMS)
+    }
 }

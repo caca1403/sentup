@@ -62,7 +62,7 @@ object SubscriptionTransfer {
                 try {
                     parseDatabase(scratchFile)
                 } finally {
-                    scratchFile.delete()
+                    deleteDatabaseFiles(scratchFile)
                 }
             } else {
                 ImportedFile()
@@ -78,7 +78,7 @@ object SubscriptionTransfer {
                 KLog.w(TAG, "Could not read that database", e)
                 ImportedFile()
             } finally {
-                scratchFile.delete()
+                deleteDatabaseFiles(scratchFile)
             }
         }
         val text = bytes.toString(Charsets.UTF_8)
@@ -114,7 +114,7 @@ object SubscriptionTransfer {
                     try {
                         parseDatabase(scratchFile)
                     } finally {
-                        scratchFile.delete()
+                        deleteDatabaseFiles(scratchFile)
                     }
                 } else {
                     ImportedFile()
@@ -211,17 +211,40 @@ object SubscriptionTransfer {
      * and the copy is capped, since an export is a couple of megabytes and
      * anything wildly past that is not one.
      */
+    fun deleteDatabaseFiles(databaseFile: File) {
+        databaseFile.delete()
+        File(databaseFile.absolutePath + "-wal").delete()
+        File(databaseFile.absolutePath + "-shm").delete()
+    }
+
     internal fun unpackDatabase(input: InputStream, destination: File): Boolean {
         return try {
+            var foundDb = false
+            val walFile = File(destination.absolutePath + "-wal")
+            val shmFile = File(destination.absolutePath + "-shm")
+            deleteDatabaseFiles(destination)
             ZipInputStream(input).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     val name = entry.name.substringAfterLast('/')
-                    if (entry.isDirectory || !name.endsWith(".db", ignoreCase = true)) {
+                    if (entry.isDirectory) {
                         zip.closeEntry()
                         continue
                     }
-                    destination.outputStream().use { out ->
+                    val target = when {
+                        name.endsWith(".db-wal", ignoreCase = true) -> walFile
+                        name.endsWith(".db-shm", ignoreCase = true) -> shmFile
+                        name.endsWith(".db", ignoreCase = true) -> {
+                            foundDb = true
+                            destination
+                        }
+                        else -> null
+                    }
+                    if (target == null) {
+                        zip.closeEntry()
+                        continue
+                    }
+                    target.outputStream().use { out ->
                         val buffer = ByteArray(64 * 1024)
                         var written = 0L
                         while (true) {
@@ -234,14 +257,17 @@ object SubscriptionTransfer {
                             out.write(buffer, 0, read)
                         }
                     }
-                    return true
+                    zip.closeEntry()
                 }
             }
-            KLog.w(TAG, "No database inside that archive")
-            false
+            if (!foundDb) {
+                KLog.w(TAG, "No database inside that archive")
+                deleteDatabaseFiles(destination)
+            }
+            foundDb
         } catch (e: Exception) {
             KLog.w(TAG, "Could not unpack that archive", e)
-            destination.delete()
+            deleteDatabaseFiles(destination)
             false
         }
     }
@@ -276,7 +302,7 @@ object SubscriptionTransfer {
                 var foreign = 0
 
                 db.rawQuery(
-                    "SELECT uid, service_id, url, name, avatar_url FROM subscriptions", null
+                    "SELECT * FROM subscriptions", null
                 ).use { cursor ->
                     val uidCol = cursor.getColumnIndex("uid")
                     val serviceCol = cursor.getColumnIndex("service_id")
@@ -300,9 +326,9 @@ object SubscriptionTransfer {
                         } else null
                         val channel = fromUrl(url, name)?.copy(avatarUrl = avatar) ?: continue
                         channels.add(channel)
-                        val channelId = channel.channelId
-                        if (uidCol >= 0 && channelId != null) {
-                            channelIdByRow[cursor.getLong(uidCol)] = channelId
+                        val memberKey = channel.channelId ?: channel.unresolvedPath
+                        if (uidCol >= 0 && memberKey != null) {
+                            channelIdByRow[cursor.getLong(uidCol)] = memberKey
                         }
                     }
                 }
@@ -327,14 +353,13 @@ object SubscriptionTransfer {
         db: SQLiteDatabase,
         channelIdByRow: Map<Long, String>
     ): List<SubscriptionGroup> {
-        if (channelIdByRow.isEmpty()) return emptyList()
         return try {
             val members = linkedMapOf<String, MutableList<String>>()
             db.rawQuery(
                 """
                 SELECT g.name AS group_name, j.subscription_id AS subscription_id
                 FROM feed_group g
-                JOIN feed_group_subscription_join j ON j.group_id = g.uid
+                LEFT JOIN feed_group_subscription_join j ON j.group_id = g.uid
                 """.trimIndent(),
                 null
             ).use { cursor ->
@@ -343,8 +368,10 @@ object SubscriptionTransfer {
                 if (nameCol < 0 || subCol < 0) return emptyList()
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(nameCol)?.takeIf { it.isNotBlank() } ?: continue
-                    val channelId = channelIdByRow[cursor.getLong(subCol)] ?: continue
-                    members.getOrPut(name) { mutableListOf() }.add(channelId)
+                    val list = members.getOrPut(name) { mutableListOf() }
+                    if (!cursor.isNull(subCol)) {
+                        channelIdByRow[cursor.getLong(subCol)]?.let { list.add(it) }
+                    }
                 }
             }
             members.map { (name, ids) ->
@@ -407,7 +434,7 @@ object SubscriptionTransfer {
             (0 until array.length()).mapNotNull { i ->
                 val obj = array.optJSONObject(i) ?: return@mapNotNull null
                 val name = obj.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val ids = obj.optJSONArray("channel_ids")
+                val ids = obj.optJSONArray("channel_ids") ?: obj.optJSONArray("channelIds")
                 SubscriptionGroup(
                     id = obj.optString("id").takeIf { it.isNotBlank() }
                         ?: java.util.UUID.randomUUID().toString(),
@@ -540,17 +567,18 @@ object SubscriptionTransfer {
         // A bare id, which some converters emit in the url column.
         if (UC_ID.matches(cleaned)) return ImportedChannel(cleaned, name ?: cleaned)
 
-        HANDLE_IN_URL.find(cleaned)?.let { match ->
+        val noQuery = cleaned.substringBefore('?').substringBefore('#').removeSuffix("/")
+        HANDLE_IN_URL.find(noQuery)?.let { match ->
             val handle = "@" + match.groupValues[1]
             return ImportedChannel(null, name ?: handle, unresolvedPath = handle)
         }
-        VANITY_IN_URL.find(cleaned)?.let { match ->
+        VANITY_IN_URL.find(noQuery)?.let { match ->
             val path = match.groupValues[1] + "/" + match.groupValues[2]
             return ImportedChannel(null, name ?: match.groupValues[2], unresolvedPath = path)
         }
         // A bare "@handle" with no URL around it.
-        if (cleaned.startsWith("@") && cleaned.length > 1 && !cleaned.contains('/')) {
-            return ImportedChannel(null, name ?: cleaned, unresolvedPath = cleaned)
+        if (noQuery.startsWith("@") && noQuery.length > 1 && !noQuery.contains('/')) {
+            return ImportedChannel(null, name ?: noQuery, unresolvedPath = noQuery)
         }
         return null
     }

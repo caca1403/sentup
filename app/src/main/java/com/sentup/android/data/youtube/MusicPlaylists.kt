@@ -28,6 +28,7 @@ internal class MusicPlaylists(
     private val musicApi: MusicApi,
     private val sessionManager: SessionManager,
     private val accountChannels: AccountChannels,
+    private val prepareNewPipe: () -> Unit = {},
 ) {
     suspend fun getPlaylist(playlistId: String): List<Song> = withContext(Dispatchers.IO) {
         // For "Your Likes" playlist, use getLikedMusic which handles pagination
@@ -192,6 +193,7 @@ internal class MusicPlaylists(
             val urlId = if (playlistId.startsWith("VL")) playlistId.removePrefix("VL") else playlistId
             val playlistUrl = "https://www.youtube.com/playlist?list=$urlId"
 
+            prepareNewPipe()
             val playlistExtractor = youtubeService.getPlaylistExtractor(playlistUrl)
             playlistExtractor.fetchPage()
 

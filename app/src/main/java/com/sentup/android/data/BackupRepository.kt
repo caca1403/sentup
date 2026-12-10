@@ -443,6 +443,7 @@ class BackupRepository(context: Context) {
             // re-mint. Committed, because the process is about to go and the
             // persisted copy would otherwise outlive it.
             YouTubeRepository.invalidateSessionScopedCaches(appContext, commitNow = true)
+            ExploreListsRepository.reloadFromPrefs(appContext)
             RestoreResult(
                 success = true,
                 restoredProfiles = profileMap.size,

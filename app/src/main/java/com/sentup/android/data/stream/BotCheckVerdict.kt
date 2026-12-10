@@ -23,7 +23,7 @@ import com.sentup.android.util.KLog
  * each hold their own repository instance.
  */
 internal object BotCheckVerdict {
-    private const val HOLD_MS = 3 * 60 * 1000L
+    private const val HOLD_MS = 90 * 1000L
 
     @Volatile private var refusedAtMs: Long = 0L
 
@@ -37,13 +37,13 @@ internal object BotCheckVerdict {
     }
 
     fun note(videoId: String) {
-        if (!isActive()) {
-            KLog.w(
-                STREAM_TAG,
-                "Bot check refused videoId=$videoId with a fresh identity; " +
-                    "holding automatic retries and prefetch for ${HOLD_MS / 1000}s",
-            )
-        }
+        // Never extend an already active hold on repeated taps/retries.
+        if (isActive()) return
+        KLog.w(
+            STREAM_TAG,
+            "Bot check refused videoId=$videoId with a fresh identity; " +
+                "holding automatic retries and prefetch for ${HOLD_MS / 1000}s",
+        )
         refusedAtMs = System.currentTimeMillis()
     }
 

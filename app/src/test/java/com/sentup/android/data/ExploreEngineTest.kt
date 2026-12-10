@@ -371,4 +371,28 @@ class ExploreEngineTest {
             assertFalse(preset.rules.sources.isEmpty())
         }
     }
+
+    @Test
+    fun `turkish view counts and live viewer counts parse accurately`() {
+        assertEquals(250L, ExploreEngine.parseViewCount("250 kişi izliyor"))
+        assertEquals(1_200_000_000L, ExploreEngine.parseViewCount("1,2 milyar görüntülenme"))
+        assertEquals(1_500L, ExploreEngine.parseViewCount("1,5 B görüntülenme"))
+        assertEquals(1_500L, ExploreEngine.parseViewCount("1,5 b görüntülenme"))
+        assertEquals(3_400_000L, ExploreEngine.parseViewCount("3,4 Mn görüntülenme"))
+        assertEquals(2_100_000_000L, ExploreEngine.parseViewCount("2,1 Mr görüntülenme"))
+    }
+
+    @Test
+    fun `extraPerShelf expands limit up to MAX_EXPANDED_ITEMS`() {
+        val videos = (1..25).map { video("v$it") }
+        val shelves = ExploreEngine.build(
+            videos = videos,
+            rules = ExploreRules(perShelfLimit = 5),
+            nowMs = now,
+            watchedIds = emptySet(),
+            random = Random(7),
+            extraPerShelf = 15
+        )
+        assertEquals(20, shelves.single().videos.size)
+    }
 }

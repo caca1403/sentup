@@ -112,12 +112,7 @@ fun SubscriptionsManagerScreen(
     val scope = rememberCoroutineScope()
 
     var importSummary by remember { mutableStateOf<SubscriptionImportResult?>(null) }
-    var groupBeingEdited by remember { mutableStateOf<String?>(null) }
-    var showNewGroupDialog by remember { mutableStateOf(false) }
     var showClearConfirmation by remember { mutableStateOf(false) }
-    // Deleting a group is a small target sitting inside a tappable row, and
-    // rebuilding a fifty-channel grouping by hand is not a cheap undo.
-    var groupToDelete by remember { mutableStateOf<com.sentup.android.data.SubscriptionGroup?>(null) }
     var channelForGroups by remember { mutableStateOf<LocalSubscription?>(null) }
 
     // This screen is only ever opened with a particular channel in mind -
@@ -261,46 +256,6 @@ fun SubscriptionsManagerScreen(
                 }
             }
 
-            item(key = "groups-header") {
-                ManagerSection(title = stringResource(R.string.sp_groups)) {
-                    if (groups.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.sm_groups_note),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                        )
-                    } else {
-                        groups.forEachIndexed { index, group ->
-                            if (index > 0) ManagerDivider()
-                            ManagerRow(
-                                icon = Icons.Rounded.Folder,
-                                title = group.name,
-                                subtitle = "${group.channelIds.size} channels",
-                                onClick = { groupBeingEdited = group.id },
-                                trailing = {
-                                    IconButton(onClick = { groupToDelete = group }) {
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = "Delete ${group.name}",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            )
-                        }
-                    }
-                    ManagerDivider()
-                    ManagerRow(
-                        icon = Icons.Rounded.Add,
-                        title = stringResource(R.string.sm_new_group),
-                        subtitle = null,
-                        enabled = subscriptions.isNotEmpty(),
-                        onClick = { showNewGroupDialog = true }
-                    )
-                }
-            }
-
             if (subscriptions.isNotEmpty()) {
                 item(key = "channels-title") {
                     Column {
@@ -374,65 +329,14 @@ fun SubscriptionsManagerScreen(
         ImportSummaryDialog(result = result, onDismiss = { importSummary = null })
     }
 
-    if (showNewGroupDialog) {
-        GroupNameDialog(
-            initialName = "",
-            title = stringResource(R.string.sm_new_group),
-            onConfirm = { name ->
-                viewModel.createSubscriptionGroup(name)
-                showNewGroupDialog = false
-            },
-            onDismiss = { showNewGroupDialog = false }
-        )
-    }
-
-    // Resolved from the live group list, so toggling a channel inside the
-    // dialog re-renders it with the new selection.
-    val editingGroup = groupBeingEdited?.let { id -> groups.firstOrNull { it.id == id } }
-    if (groupBeingEdited != null && editingGroup == null) {
-        // The group went away underneath the open dialog. Clearing the state
-        // has to happen in an effect - writing it straight from the composable
-        // body is a write during composition.
-        LaunchedEffect(groupBeingEdited) { groupBeingEdited = null }
-    }
-    editingGroup?.let { group ->
-        GroupChannelsDialog(
-            groupName = group.name,
-            channels = sortedSubscriptions,
-            selectedIds = group.channelIds.toSet(),
-            onToggle = { viewModel.toggleChannelInGroup(group.id, it) },
-            onRename = { viewModel.renameSubscriptionGroup(group.id, it) },
-            onDismiss = { groupBeingEdited = null }
-        )
-    }
-
     channelForGroups?.let { channel ->
         ChannelGroupsDialog(
             channelName = channel.name,
             groups = groups,
             selectedGroupIds = groups.filter { channel.channelId in it.channelIds }
                 .map { it.id }.toSet(),
-            onToggle = { viewModel.toggleChannelInGroup(it, channel.channelId) },
+            onToggle = { viewModel.toggleChannelInGroup(it, channel.channelId, channel) },
             onDismiss = { channelForGroups = null }
-        )
-    }
-
-    groupToDelete?.let { group ->
-        AlertDialog(
-            onDismissRequest = { groupToDelete = null },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(32.dp),
-            title = { Text("Delete ${group.name}?", fontWeight = FontWeight.Bold) },
-            text = { Text(stringResource(R.string.sm_delete_group_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.deleteSubscriptionGroup(group.id)
-                    groupToDelete = null
-                }) { Text(stringResource(R.string.action_delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { groupToDelete = null }) { Text(stringResource(R.string.action_cancel)) }
-            }
         )
     }
 
@@ -777,43 +681,6 @@ private fun SummaryLine(label: String, value: String) {
     }
 }
 
-@Composable
-private fun GroupNameDialog(
-    initialName: String,
-    title: String,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var name by remember { mutableStateOf(initialName) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(32.dp),
-        title = { Text(title, fontWeight = FontWeight.Bold) },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                singleLine = true,
-                label = { Text(stringResource(R.string.name_label)) },
-                shape = RoundedCornerShape(16.dp)
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(name) },
-                enabled = name.isNotBlank()
-            ) { Text(stringResource(R.string.action_save)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } }
-    )
-}
-
-/**
- * Name first, @handle second, ranked by how well each matched. Both stores
- * carry a handle, so typing one behaves the same wherever the channel came
- * from.
- */
 private fun filterChannels(
     channels: List<LocalSubscription>,
     query: String
@@ -829,99 +696,6 @@ private fun filterChannels(
         }
         .sortedByDescending { it.second }
         .map { it.first }
-}
-
-/** Pick which channels belong to a group. */
-@Composable
-private fun GroupChannelsDialog(
-    groupName: String,
-    channels: List<LocalSubscription>,
-    selectedIds: Set<String>,
-    onToggle: (String) -> Unit,
-    onRename: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var showRename by remember { mutableStateOf(false) }
-
-    // Building a group means picking a handful out of everything followed, so
-    // this list is the one that is always too long by definition.
-    var query by remember { mutableStateOf("") }
-    val showSearch = channels.size >= SEARCH_FIELD_MIN_ITEMS
-    val matched = remember(channels, query) { filterChannels(channels, query) }
-
-    if (showRename) {
-        GroupNameDialog(
-            initialName = groupName,
-            title = "Rename group",
-            onConfirm = {
-                onRename(it)
-                showRename = false
-            },
-            onDismiss = { showRename = false }
-        )
-        return
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(32.dp),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(groupName, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = { showRename = true }) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Rename group")
-                }
-            }
-        },
-        text = {
-            Column {
-                if (showSearch) {
-                    SearchField(
-                        query = query,
-                        onQueryChange = { query = it },
-                        placeholder = stringResource(R.string.search_channels)
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-                // Shorter when the field is above it, so the dialog does not
-                // grow past a small phone's screen.
-                LazyColumn(
-                    modifier = Modifier.height(if (showSearch) 300.dp else 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (matched.isEmpty()) {
-                        item(key = "no-matches") {
-                            Text(
-                                text = "No channels match \"$query\"",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 24.dp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
-                        }
-                    }
-                    items(matched, key = { it.channelId }) { channel ->
-                        val selected = channel.channelId in selectedIds
-                        SentupRow(
-                            title = channel.name,
-                            onClick = { onToggle(channel.channelId) },
-                            trailing = if (selected) {
-                                { SentupSelectedMark() }
-                            } else {
-                                null
-                            }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = onDismiss, shape = RoundedCornerShape(16.dp)) { Text(stringResource(R.string.action_done)) }
-        }
-    )
 }
 
 /** Pick which groups a channel belongs to - the same relation, from the other end. */

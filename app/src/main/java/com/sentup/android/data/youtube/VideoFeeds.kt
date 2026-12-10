@@ -110,6 +110,7 @@ internal class VideoFeeds(
         // Use YouTube browse endpoint for "What to Watch" (home page recommendations)
         val url = "https://www.youtube.com/youtubei/v1/browse?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8&prettyPrint=false"
         
+        val glField = http.effectiveGl()?.let { "\"gl\": \"$it\"," }.orEmpty()
         val jsonBody = """
             {
                 "context": {
@@ -117,7 +118,7 @@ internal class VideoFeeds(
                         "clientName": "WEB",
                         "clientVersion": "$WEB_VERSION",
                         "hl": "${apiHl()}",
-                        "gl": "${http.contentRegion()}",
+                        $glField
                         "originalUrl": "https://www.youtube.com/",
                         "platform": "DESKTOP"
                     },

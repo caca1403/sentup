@@ -1,5 +1,6 @@
 package com.sentup.android.ui.library
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -250,39 +253,41 @@ fun LazyListScope.customFolderBrowserItems(
                 .padding(horizontal = SentupGroup.inset, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                FilterChip(
-                    selected = currentFolder == null,
-                    onClick = { onNavigateFolder(null) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
-                    label = { Text(stringResource(R.string.lib_custom_folder_root)) }
-                )
-                breadcrumbs.forEach { crumb ->
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+            if (currentFolder != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     FilterChip(
-                        selected = crumb.id == currentFolder?.id,
-                        onClick = { onNavigateFolder(crumb.id) },
-                        label = {
-                            Text(
-                                text = crumb.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        selected = false,
+                        onClick = { onNavigateFolder(null) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text(stringResource(R.string.lib_custom_folder_root)) }
                     )
+                    breadcrumbs.forEach { crumb ->
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        FilterChip(
+                            selected = crumb.id == currentFolder.id,
+                            onClick = { onNavigateFolder(crumb.id) },
+                            label = {
+                                Text(
+                                    text = crumb.name,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
                 }
             }
 
@@ -343,18 +348,6 @@ fun LazyListScope.customFolderBrowserItems(
                     },
                     onAddContent = { onAddSongsRequest(currentFolder) },
                     onCreateSubfolder = { onCreateFolderRequest(currentFolder.id) },
-                    onPlayHarmonic = if (allSubtreeSongs.size > 1) {
-                        {
-                            val ordered = com.sentup.android.ml.AudioFeatureAndDspEngine.optimizeQueueTransitions(allSubtreeSongs)
-                            onPlayQueue(ordered, ordered.firstOrNull())
-                        }
-                    } else null,
-                    onPlayEnergyArc = if (allSubtreeSongs.size > 1) {
-                        {
-                            val ordered = com.sentup.android.ml.AudioFeatureAndDspEngine.sortFolderByEnergyArc(allSubtreeSongs)
-                            onPlayQueue(ordered, ordered.firstOrNull())
-                        }
-                    } else null,
                     onTogglePin = { onTogglePinFolder(currentFolder) },
                     onRename = { onRenameFolderRequest(currentFolder) },
                     onMove = { onMoveFolderRequest(currentFolder) },
@@ -465,78 +458,82 @@ fun LazyListScope.customFolderBrowserItems(
                 FolderBrowserSectionTitle("Alt Klasörler (${childFolders.size})")
             }
         }
-        items(childFolders, key = { "custom_folder_${it.id}" }) { folder ->
-            val subfolderCount = folders.count { it.parentId == folder.id }
-            val descendantSongs = CustomFolderTree.allDescendantSongs(
-                folders = folders,
-                folderId = folder.id,
-                allSongs = allSongs,
-                playCounts = playCounts,
-                downloadedIds = downloadedIds
-            )
-            val customCardCover = folder.coverUri?.takeIf { it.isNotBlank() }
-            val cardThumbs = if (customCardCover != null) {
-                listOf(customCardCover)
-            } else {
-                buildList {
-                    folder.artistNames.forEach { artistName -> artistPhotos[artistName]?.let { add(it) } }
-                    descendantSongs.forEach { s -> (s.albumArtUri?.toString() ?: s.thumbnailUrl)?.let { add(it) } }
-                }.distinct().take(4)
+        items(
+            childFolders.chunked(2),
+            key = { row -> "custom_folder_row_" + row.joinToString("|") { it.id } }
+        ) { row ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SentupGroup.inset, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                row.forEach { folder ->
+                    val subfolderCount = folders.count { it.parentId == folder.id }
+                    val descendantSongs = CustomFolderTree.allDescendantSongs(
+                        folders = folders,
+                        folderId = folder.id,
+                        allSongs = allSongs,
+                        playCounts = playCounts,
+                        downloadedIds = downloadedIds
+                    )
+                    val customCardCover = folder.coverUri?.takeIf { it.isNotBlank() }
+                    val cardThumbs = if (customCardCover != null) {
+                        listOf(customCardCover)
+                    } else {
+                        buildList {
+                            folder.artistNames.forEach { artistName -> artistPhotos[artistName]?.let { add(it) } }
+                            descendantSongs.forEach { s -> (s.albumArtUri?.toString() ?: s.thumbnailUrl)?.let { add(it) } }
+                        }.distinct().take(4)
+                    }
+                    val folderGenreProfile = GenreClassifierMlEngine.analyzeFolderGenreProfile(
+                        folder = folder,
+                        allSongs = allSongs,
+                        artistPredictions = artistGenres,
+                        playCounts = playCounts,
+                        downloadedIds = downloadedIds
+                    )
+                    CustomMusicFolderCard(
+                        folder = folder,
+                        subfolderCount = subfolderCount,
+                        songCount = descendantSongs.size,
+                        totalDurationMs = descendantSongs.sumOf { it.duration.coerceAtLeast(0L) },
+                        collageThumbnails = cardThumbs,
+                        dominantGenre = folderGenreProfile.dominantGenre,
+                        dominantConfidence = folderGenreProfile.dominantConfidence,
+                        onOpen = { onNavigateFolder(folder.id) },
+                        onPlayAll = {
+                            if (descendantSongs.isNotEmpty()) {
+                                if (onPlayFolderWithProfile != null) {
+                                    onPlayFolderWithProfile(folder, descendantSongs, false)
+                                } else {
+                                    onPlayQueue(descendantSongs, descendantSongs.firstOrNull())
+                                }
+                            }
+                        },
+                        onShuffle = {
+                            if (descendantSongs.isNotEmpty()) {
+                                if (onPlayFolderWithProfile != null) {
+                                    onPlayFolderWithProfile(folder, descendantSongs, true)
+                                } else {
+                                    onShuffleQueue(descendantSongs)
+                                }
+                            }
+                        },
+                        onTogglePin = { onTogglePinFolder(folder) },
+                        onRename = { onRenameFolderRequest(folder) },
+                        onMove = { onMoveFolderRequest(folder) },
+                        onAudioProfile = onFolderAudioProfileRequest?.let { cb -> { cb(folder) } },
+                        onAutoRule = onFolderAutoRuleRequest?.let { cb -> { cb(folder) } },
+                        onChangeCover = onChangeFolderCoverRequest?.let { cb -> { cb(folder) } },
+                        onDelete = { onDeleteFolder(folder) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (row.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
-            val folderGenreProfile = GenreClassifierMlEngine.analyzeFolderGenreProfile(
-                folder = folder,
-                allSongs = allSongs,
-                artistPredictions = artistGenres,
-                playCounts = playCounts,
-                downloadedIds = downloadedIds
-            )
-            CustomMusicFolderCard(
-                folder = folder,
-                subfolderCount = subfolderCount,
-                songCount = descendantSongs.size,
-                totalDurationMs = descendantSongs.sumOf { it.duration.coerceAtLeast(0L) },
-                collageThumbnails = cardThumbs,
-                dominantGenre = folderGenreProfile.dominantGenre,
-                dominantConfidence = folderGenreProfile.dominantConfidence,
-                onOpen = { onNavigateFolder(folder.id) },
-                onPlayAll = {
-                    if (descendantSongs.isNotEmpty()) {
-                        if (onPlayFolderWithProfile != null) {
-                            onPlayFolderWithProfile(folder, descendantSongs, false)
-                        } else {
-                            onPlayQueue(descendantSongs, descendantSongs.firstOrNull())
-                        }
-                    }
-                },
-                onShuffle = {
-                    if (descendantSongs.isNotEmpty()) {
-                        if (onPlayFolderWithProfile != null) {
-                            onPlayFolderWithProfile(folder, descendantSongs, true)
-                        } else {
-                            onShuffleQueue(descendantSongs)
-                        }
-                    }
-                },
-                onTogglePin = { onTogglePinFolder(folder) },
-                onRename = { onRenameFolderRequest(folder) },
-                onMove = { onMoveFolderRequest(folder) },
-                onAudioProfile = onFolderAudioProfileRequest?.let { cb -> { cb(folder) } },
-                onAutoRule = onFolderAutoRuleRequest?.let { cb -> { cb(folder) } },
-                onChangeCover = onChangeFolderCoverRequest?.let { cb -> { cb(folder) } },
-                onPlayHarmonic = if (descendantSongs.size > 1) {
-                    {
-                        val ordered = com.sentup.android.ml.AudioFeatureAndDspEngine.optimizeQueueTransitions(descendantSongs)
-                        onPlayQueue(ordered, ordered.firstOrNull())
-                    }
-                } else null,
-                onPlayEnergyArc = if (descendantSongs.size > 1) {
-                    {
-                        val ordered = com.sentup.android.ml.AudioFeatureAndDspEngine.sortFolderByEnergyArc(descendantSongs)
-                        onPlayQueue(ordered, ordered.firstOrNull())
-                    }
-                } else null,
-                onDelete = { onDeleteFolder(folder) }
-            )
         }
     }
 
@@ -668,99 +665,132 @@ private fun FolderRootStudioBanner(
     onExportImport: (() -> Unit)?
 ) {
     Surface(
-        shape = RoundedCornerShape(SentupRadii.card),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    Brush.horizontalGradient(
+                    Brush.linearGradient(
                         listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.08f),
                             Color.Transparent
                         )
                     )
                 )
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.Rounded.FolderOpen,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Klasör & Tür Stüdyosu",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        text = "Müzik Klasörleri",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold
                     )
-                    val parts = buildList {
-                        add("$folderCount klasör")
-                        if (totalArtists > 0) add("$totalArtists sanatçı")
-                        if (totalSongs > 0) add("$totalSongs şarkı")
-                        if (isEnrichingGenres) add("ML tür analizi sürüyor...")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        RootStatPill("$folderCount klasör")
+                        if (totalArtists > 0) RootStatPill("$totalArtists sanatçı")
+                        if (totalSongs > 0) RootStatPill("$totalSongs şarkı")
+                        if (isEnrichingGenres) RootStatPill("ML analiz ediyor", accent = true)
                     }
-                    Text(
-                        text = parts.joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
                     onClick = onCreateFolder,
                     shape = RoundedCornerShape(SentupRadii.pill),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.lib_custom_folder_new))
+                    Text(
+                        text = stringResource(R.string.lib_custom_folder_new),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 if (onOpenGenreClusters != null) {
                     FilledTonalButton(
                         onClick = onOpenGenreClusters,
                         shape = RoundedCornerShape(SentupRadii.pill),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Tür Ortaklığı (ML)")
+                        Text("Tür Kümele", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (onExportImport != null) {
                     OutlinedButton(
                         onClick = onExportImport,
                         shape = RoundedCornerShape(SentupRadii.pill),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     ) {
-                        Text(stringResource(R.string.lib_folder_export_import))
+                        Text(
+                            text = stringResource(R.string.lib_folder_export_import),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RootStatPill(text: String, accent: Boolean = false) {
+    Surface(
+        shape = RoundedCornerShape(SentupRadii.pill),
+        color = if (accent) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.8f)
+        }
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (accent) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
     }
 }
 
@@ -779,8 +809,6 @@ private fun OpenFolderHeroCard(
     onShuffleAll: () -> Unit,
     onAddContent: () -> Unit,
     onCreateSubfolder: () -> Unit,
-    onPlayHarmonic: (() -> Unit)?,
-    onPlayEnergyArc: (() -> Unit)?,
     onTogglePin: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -794,11 +822,10 @@ private fun OpenFolderHeroCard(
     var menuExpanded by remember { mutableStateOf(false) }
 
     Surface(
-        shape = RoundedCornerShape(SentupRadii.card),
+        shape = RoundedCornerShape(26.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, folderAccent.copy(alpha = 0.25f), RoundedCornerShape(SentupRadii.card))
+        border = BorderStroke(1.dp, folderAccent.copy(alpha = 0.34f)),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
@@ -806,64 +833,83 @@ private fun OpenFolderHeroCard(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            folderAccent.copy(alpha = 0.16f),
+                            folderAccent.copy(alpha = 0.28f),
+                            folderAccent.copy(alpha = 0.06f),
                             Color.Transparent
                         )
                     )
                 )
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(76.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .size(92.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(1.dp, folderAccent.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
                         .then(if (onChangeCover != null) Modifier.clickable(onClick = onChangeCover) else Modifier)
                 ) {
-                    PlaylistFolderArtwork(
-                        thumbnails = heroThumbnails,
-                        iconSize = 32,
-                        modifier = Modifier.matchParentSize()
-                    )
+                    if (heroThumbnails.isNotEmpty()) {
+                        PlaylistFolderArtwork(
+                            thumbnails = heroThumbnails,
+                            iconSize = 36,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            folderAccent.copy(alpha = 0.35f),
+                                            folderAccent.copy(alpha = 0.12f)
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = folderAccent,
+                                modifier = Modifier.size(40.dp)
+                            )
+                        }
+                    }
                     if (onChangeCover != null) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            color = Color.Black.copy(alpha = 0.65f),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(4.dp)
-                                .size(24.dp)
+                                .padding(6.dp)
+                                .size(26.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.PhotoCamera,
                                     contentDescription = "Kapak Değiştir",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = Color.White,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
                     }
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = folder.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     val totalDurationMs = allSubtreeSongs.sumOf { it.duration.coerceAtLeast(0L) }
                     val statParts = buildList {
                         if (subfolderCount > 0) add("$subfolderCount alt klasör")
@@ -888,27 +934,27 @@ private fun OpenFolderHeroCard(
                                 val pct = (dominantProfile.dominantConfidence * 100).toInt()
                                 Surface(
                                     shape = RoundedCornerShape(SentupRadii.pill),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                                 ) {
                                     Text(
                                         text = "${dom.displayNameTr} · %$pct",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
                             }
                             if (folder.playbackSpeed != null || folder.eqPreset != null) {
                                 Surface(
                                     shape = RoundedCornerShape(SentupRadii.pill),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
                                 ) {
                                     val profileBits = listOfNotNull(
                                         folder.playbackSpeed?.let { "${it}x" },
                                         folder.eqPreset?.name
                                     ).joinToString(" · ")
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -929,13 +975,13 @@ private fun OpenFolderHeroCard(
                             if (folder.autoRule != null) {
                                 Surface(
                                     shape = RoundedCornerShape(SentupRadii.pill),
-                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f)
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
                                 ) {
                                     Text(
                                         text = "Akıllı Kural",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
                             }
@@ -1004,66 +1050,61 @@ private fun OpenFolderHeroCard(
                 }
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (allSubtreeSongs.isNotEmpty()) {
+            if (allSubtreeSongs.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Button(
                         onClick = onPlayAll,
                         shape = RoundedCornerShape(SentupRadii.pill),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Tümünü Çal")
+                        Text("Tümünü Çal", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     FilledTonalButton(
                         onClick = onShuffleAll,
                         shape = RoundedCornerShape(SentupRadii.pill),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Karıştır")
+                        Text("Karıştır", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FilledTonalButton(
                     onClick = onAddContent,
                     shape = RoundedCornerShape(SentupRadii.pill),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.lib_custom_folder_add_content))
+                    Text(
+                        text = stringResource(R.string.lib_custom_folder_add_content),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                FilledTonalButton(
+                OutlinedButton(
                     onClick = onCreateSubfolder,
                     shape = RoundedCornerShape(SentupRadii.pill),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Alt Klasör")
-                }
-                if (onPlayHarmonic != null) {
-                    OutlinedButton(
-                        onClick = onPlayHarmonic,
-                        shape = RoundedCornerShape(SentupRadii.pill),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text(stringResource(R.string.lib_folder_sort_harmonic))
-                    }
-                }
-                if (onPlayEnergyArc != null) {
-                    OutlinedButton(
-                        onClick = onPlayEnergyArc,
-                        shape = RoundedCornerShape(SentupRadii.pill),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text(stringResource(R.string.lib_folder_sort_arc))
-                    }
+                    Text("Alt Klasör", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1081,30 +1122,39 @@ private fun FolderMlProfileCard(
     onSplitByGenre: (() -> Unit)?
 ) {
     Surface(
-        shape = RoundedCornerShape(SentupRadii.card),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Klasör Tür Profili (ML)",
+                        text = "Klasör Tür Profili",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -1133,7 +1183,7 @@ private fun FolderMlProfileCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
+                        .height(6.dp)
                         .clip(CircleShape),
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
@@ -1154,51 +1204,81 @@ private fun FolderMlProfileCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (onSelectGenreFilter != null) {
-                        FilterChip(
-                            selected = selectedGenreFilter == null,
+                        val allSelected = selectedGenreFilter == null
+                        Surface(
                             onClick = { onSelectGenreFilter(null) },
-                            label = { Text("Tümü") }
-                        )
+                            shape = RoundedCornerShape(SentupRadii.pill),
+                            color = if (allSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                        ) {
+                            Text(
+                                text = "Tümü",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (allSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                     profile.breakdown.forEach { item ->
                         val selected = selectedGenreFilter == item.genre
-                        FilterChip(
-                            selected = selected,
+                        Surface(
                             onClick = {
                                 onSelectGenreFilter?.invoke(if (selected) null else item.genre)
                             },
-                            label = { Text("${item.genre.displayNameTr} %${item.percentage}") }
-                        )
+                            shape = RoundedCornerShape(SentupRadii.pill),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                        ) {
+                            Text(
+                                text = "${item.genre.displayNameTr} %${item.percentage}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
             }
 
             if (onOpenGenreClusters != null || onSplitByGenre != null) {
-                FlowRow(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (onOpenGenreClusters != null) {
                         FilledTonalButton(
                             onClick = onOpenGenreClusters,
                             shape = RoundedCornerShape(SentupRadii.pill),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Tür Ortaklığı & Kümele", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "Tür Kümele",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     if (onSplitByGenre != null) {
                         OutlinedButton(
                             onClick = onSplitByGenre,
                             shape = RoundedCornerShape(SentupRadii.pill),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("ML ile Türlere Böl", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "Türlere Böl",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -1402,134 +1482,171 @@ private fun CustomFolderArtistCard(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(SentupRadii.card),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .aspectRatio(0.95f)
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            if (!thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = googleImageAtSize(thumbnailUrl, 360),
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
                 Box(
                     modifier = Modifier
-                        .size(82.dp)
-                        .align(Alignment.Center)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondaryContainer)
-                        .then(
-                            if (!thumbnailUrl.isNullOrBlank()) {
-                                Modifier.border(
-                                    1.5.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                                    CircleShape
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
                                 )
-                            } else Modifier
+                            )
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!thumbnailUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = googleImageAtSize(thumbnailUrl, PICKER_ART_PX),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.matchParentSize()
-                        )
-                    } else {
-                        Icon(
-                            Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onRemove,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(28.dp)
-                ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.lib_custom_folder_remove_song),
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(44.dp)
                     )
                 }
             }
-            Text(
-                text = name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+
+            // Cinema scrim for crisp white typography
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.25f),
+                                Color.Black.copy(alpha = 0.88f)
+                            )
+                        )
+                    )
             )
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
-                shape = RoundedCornerShape(SentupRadii.pill),
-                modifier = if (onInspectGenre != null) Modifier.clip(RoundedCornerShape(SentupRadii.pill)).clickable(onClick = onInspectGenre) else Modifier
+
+            // Top row overlays: genre glass pill + subtle remove button
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    shape = RoundedCornerShape(SentupRadii.pill),
+                    color = Color.Black.copy(alpha = 0.56f),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(SentupRadii.pill))
+                        .then(if (onInspectGenre != null) Modifier.clickable(onClick = onInspectGenre) else Modifier)
                 ) {
-                    if (isVerifiedGenre) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(11.dp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isVerifiedGenre) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                        Text(
+                            text = genreLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (onInspectGenre != null) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Türü incele",
+                                tint = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(10.dp)
+                            )
+                        }
                     }
-                    Text(
-                        text = genreLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (onInspectGenre != null) {
+                }
+                Spacer(Modifier.width(6.dp))
+                Surface(
+                    onClick = onRemove,
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.52f),
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Türü incele",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                            modifier = Modifier.size(10.dp)
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.lib_custom_folder_remove_song),
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
             }
+
+            // Bottom overlay: artist title, track caption, primary action button
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = if (songCount > 0) {
-                        pluralStringResource(R.plurals.n_songs, songCount, songCount)
-                    } else {
-                        "YouTube · Profil"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                FilledTonalIconButton(
-                    onClick = onPlay,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = if (songCount > 0) Icons.Rounded.PlayArrow else Icons.Rounded.ChevronRight,
-                        contentDescription = stringResource(R.string.lib_folder_play_all),
-                        modifier = Modifier.size(18.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Text(
+                        text = if (songCount > 0) {
+                            pluralStringResource(R.plurals.n_songs, songCount, songCount)
+                        } else {
+                            "Sanatçı"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    onClick = onPlay,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (songCount > 0) Icons.Rounded.PlayArrow else Icons.Rounded.ChevronRight,
+                            contentDescription = stringResource(R.string.lib_folder_play_all),
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1630,206 +1747,293 @@ private fun CustomMusicFolderCard(
     onAudioProfile: (() -> Unit)? = null,
     onAutoRule: (() -> Unit)? = null,
     onChangeCover: (() -> Unit)? = null,
-    onPlayHarmonic: (() -> Unit)? = null,
-    onPlayEnergyArc: (() -> Unit)? = null,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val folderColor = folder.colorHex?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
 
     Surface(
-        shape = RoundedCornerShape(SentupRadii.card),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            width = 1.dp,
+            color = folderColor.copy(alpha = if (folder.isPinned) 0.5f else 0.22f)
+        ),
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SentupGroup.inset, vertical = 5.dp)
-            .clip(RoundedCornerShape(SentupRadii.card))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onOpen)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (collageThumbnails.isNotEmpty()) {
-                PlaylistFolderArtwork(
-                    thumbnails = collageThumbnails,
-                    iconSize = 24,
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, folderColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                )
-            } else {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Top Artwork Hero Canvas
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.18f)
+            ) {
+                if (collageThumbnails.isNotEmpty()) {
+                    PlaylistFolderArtwork(
+                        thumbnails = collageThumbnails,
+                        iconSize = 32,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        folderColor.copy(alpha = 0.34f),
+                                        folderColor.copy(alpha = 0.08f)
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(folderColor.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = folderColor,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom readability scrim
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(folderColor.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = folderColor,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.72f)
+                                )
+                            )
+                        )
+                )
+
+                // Top-left pin & genre overlays
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = folder.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
                     if (folder.isPinned) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.58f),
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (dominantGenre != null && dominantConfidence > 0f) {
+                        Surface(
+                            shape = RoundedCornerShape(SentupRadii.pill),
+                            color = Color.Black.copy(alpha = 0.58f)
+                        ) {
+                            Text(
+                                text = dominantGenre.displayNameTr,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Top-right 3-dot overflow menu
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                ) {
+                    Surface(
+                        onClick = { menuExpanded = true },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (folder.isPinned) R.string.lib_folder_unpin else R.string.lib_folder_pin
+                                    )
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onTogglePin()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.lib_custom_folder_rename)) },
+                            leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onRename()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.lib_custom_folder_move)) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onMove()
+                            }
+                        )
+                        if (onAudioProfile != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.lib_folder_audio_profile)) },
+                                leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onAudioProfile()
+                                }
+                            )
+                        }
+                        if (onAutoRule != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.lib_folder_auto_rule)) },
+                                leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onAutoRule()
+                                }
+                            )
+                        }
+                        if (onChangeCover != null) {
+                            DropdownMenuItem(
+                                text = { Text("Kapak Fotoğrafı Seç / Değiştir") },
+                                leadingIcon = { Icon(Icons.Rounded.PhotoCamera, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onChangeCover()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.lib_custom_folder_delete)) },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            }
                         )
                     }
                 }
+
+                // Bottom-right play pill when folder has playable songs
+                if (songCount > 0) {
+                    Surface(
+                        onClick = onPlayAll,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.lib_folder_play_all),
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Card footer
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(folderColor)
+                    )
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (songCount > 0) {
+                        IconButton(
+                            onClick = onShuffle,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = stringResource(R.string.lib_folder_shuffle),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
                 val metaParts = buildList {
-                    if (folder.artistNames.isNotEmpty()) add("${folder.artistNames.size} sanatçı")
-                    if (subfolderCount > 0) add("$subfolderCount alt klasör")
                     if (songCount > 0) add("$songCount şarkı")
                     if (totalDurationMs > 0L) add(formatCompactDuration(totalDurationMs))
+                    if (songCount == 0 && folder.artistNames.isNotEmpty()) add("${folder.artistNames.size} sanatçı")
+                    if (songCount == 0 && subfolderCount > 0) add("$subfolderCount alt klasör")
                 }
                 Text(
                     text = if (metaParts.isEmpty()) stringResource(R.string.lib_custom_folder_meta, subfolderCount, songCount)
                     else metaParts.joinToString(" • "),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (dominantGenre != null && dominantConfidence > 0f) {
-                    Surface(
-                        shape = RoundedCornerShape(SentupRadii.pill),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                    ) {
-                        Text(
-                            text = "${dominantGenre.displayNameTr} · %${(dominantConfidence * 100).toInt()}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            if (songCount > 0) {
-                FilledTonalIconButton(onClick = onPlayAll) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.lib_folder_play_all))
-                }
-                IconButton(onClick = onShuffle) {
-                    Icon(Icons.Rounded.Shuffle, contentDescription = stringResource(R.string.lib_folder_shuffle))
-                }
-            }
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = null)
-                }
-                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                stringResource(
-                                    if (folder.isPinned) R.string.lib_folder_unpin else R.string.lib_folder_pin
-                                )
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onTogglePin()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.lib_custom_folder_rename)) },
-                        leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onRename()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.lib_custom_folder_move)) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onMove()
-                        }
-                    )
-                    if (onAudioProfile != null) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.lib_folder_audio_profile)) },
-                            leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onAudioProfile()
-                            }
-                        )
-                    }
-                    if (onAutoRule != null) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.lib_folder_auto_rule)) },
-                            leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onAutoRule()
-                            }
-                        )
-                    }
-                    if (onChangeCover != null) {
-                        DropdownMenuItem(
-                            text = { Text("Kapak Fotoğrafı Seç / Değiştir") },
-                            leadingIcon = { Icon(Icons.Rounded.PhotoCamera, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onChangeCover()
-                            }
-                        )
-                    }
-                    if (onPlayHarmonic != null) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.lib_folder_sort_harmonic)) },
-                            leadingIcon = { Icon(Icons.Rounded.Shuffle, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onPlayHarmonic()
-                            }
-                        )
-                    }
-                    if (onPlayEnergyArc != null) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.lib_folder_sort_arc)) },
-                            leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onPlayEnergyArc()
-                            }
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.lib_custom_folder_delete)) },
-                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        }
-                    )
-                }
             }
         }
     }

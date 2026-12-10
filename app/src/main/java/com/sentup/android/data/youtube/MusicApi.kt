@@ -49,7 +49,7 @@ internal class MusicApi(
                 .put("clientName", "WEB_REMIX")
                 .put("clientVersion", WEB_REMIX_VERSION)
                 .put("hl", apiHl())
-                .put("gl", http.contentRegion())
+                .apply { http.effectiveGl()?.let { put("gl", it) } }
         )
 
     /** Read a page. Null when the request could not be made or came back empty. */
@@ -183,7 +183,7 @@ internal class MusicApi(
         // into it once would ride along into that second body.
         val payload = JSONObject(body.toString())
         payload.optJSONObject("context")?.let { existing ->
-            http.visitorIdentity.cachedOrSyncMint()?.let { visitorId ->
+            visitor?.let { visitorId ->
                 existing.optJSONObject("client")?.put("visitorData", visitorId)
             }
         } ?: payload.put("context", musicContext())

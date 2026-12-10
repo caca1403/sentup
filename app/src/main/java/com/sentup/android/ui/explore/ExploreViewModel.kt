@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sentup.android.data.ExploreEngine
+import com.sentup.android.data.ExploreFreshness
 import com.sentup.android.data.ExploreGrouping
 import com.sentup.android.data.ExploreLength
 import com.sentup.android.data.ExploreList
@@ -23,17 +24,23 @@ import com.sentup.android.data.SessionManager
 import com.sentup.android.data.SubscriptionFeedCache
 import com.sentup.android.data.VideoHistoryRepository
 import com.sentup.android.data.VideoItem
+import com.sentup.android.data.YouTubeRateLimit
 import com.sentup.android.data.YouTubeRepository
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -83,6 +90,15 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
      * would stay on screen for ever.
      */
     private val candidatesBySource = mutableMapOf<ExploreSource, List<VideoItem>>()
+    private val candidatesByChannel = mutableMapOf<String, List<VideoItem>>()
+    private val channelCursors = mutableMapOf<String, ChannelCursor>()
+    private val resolvedExternalChannels = mutableMapOf<String, LocalSubscription>()
+    private val resolvedChannelAliases = mutableMapOf<String, String>()
+    private var subscriptionsContinuation: String? = null
+    private var extraPerShelf: Int = 0
+    private var activeLoadRules: ExploreRules? = null
+    private var loadMoreJob: Job? = null
+    private var pagingExhausted: Boolean = false
 
     /** The profile's watch history as a set, read beside the candidates so the
      *  rebuild that follows never has to touch the store from composition. */
@@ -90,6 +106,12 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
 
     private val _shelves = MutableStateFlow<List<ExploreShelf>>(emptyList())
     val shelves: StateFlow<List<ExploreShelf>> = _shelves.asStateFlow()
+
+    private val _isLoadingMore = MutableStateFlow(false)
+    val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
+
+    private val _hasMore = MutableStateFlow(false)
+    val hasMore: StateFlow<Boolean> = _hasMore.asStateFlow()
 
     /**
      * Real YouTube discovery, independent of the user's own sources: even an
@@ -178,6 +200,12 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
 
     private fun publishChannels() {
         val byName = mutableMapOf<String, LocalSubscription>()
+        listsRepository.getChannelMetadata().values.forEach { saved ->
+            byName[saved.channelId] = saved
+        }
+        resolvedExternalChannels.values.forEach { ext ->
+            byName[ext.channelId] = ext
+        }
         accountPickerChannels.forEach { acc ->
             byName[acc.channelId] = acc
         }
@@ -191,7 +219,7 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         }
-        candidatesBySource.values.flatten().forEach { video ->
+        (candidatesBySource.values.flatten() + candidatesByChannel.values.flatten()).forEach { video ->
             val id = video.channelId
             if (!id.isNullOrBlank() && id !in byName) {
                 byName[id] = LocalSubscription(
@@ -225,6 +253,15 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         }.getOrDefault(emptyList())
+            .onEach { sub ->
+                resolvedExternalChannels[sub.channelId] = sub
+            }
+            .also {
+                if (it.isNotEmpty()) {
+                    listsRepository.rememberChannelMetadata(it)
+                    publishChannels()
+                }
+            }
     }
 
     init {
@@ -248,6 +285,38 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
         }
         _rules.value = listsRepository.find(listsRepository.selectedListId.value)?.rules ?: DEFAULT_RULES
         viewModelScope.launch {
+            listsRepository.selectedListId
+                .drop(1)
+                .collect { selectedId ->
+                    val targetRules = listsRepository.find(selectedId)?.rules ?: DEFAULT_RULES
+                    if (targetRules != _rules.value || hasActiveView(targetRules) != _shelves.value.isNotEmpty()) {
+                        loadMoreJob?.cancel()
+                        _isLoadingMore.value = false
+                        pagingExhausted = false
+                        extraPerShelf = 0
+                        _rules.value = targetRules
+                        load()
+                    }
+                }
+        }
+        viewModelScope.launch {
+            listsRepository.lists
+                .drop(1)
+                .collect { updatedLists ->
+                    val openId = listsRepository.selectedListId.value ?: return@collect
+                    val openList = updatedLists.firstOrNull { it.id == openId }
+                    if (openList == null) {
+                        extraPerShelf = 0
+                        _rules.value = DEFAULT_RULES
+                        load()
+                    } else if (openList.rules != _rules.value) {
+                        extraPerShelf = 0
+                        _rules.value = openList.rules
+                        load()
+                    }
+                }
+        }
+        viewModelScope.launch {
             ProfileManager(app).activeProfileId
                 .drop(1)
                 .distinctUntilChanged()
@@ -261,8 +330,37 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
                     // them would show them under the new identity until the
                     // refetch landed.
                     candidatesBySource.clear()
+                    subscriptionsContinuation = null
+                    extraPerShelf = 0
+                    pagingExhausted = false
+                    loadMoreJob?.cancel()
+                    _isLoadingMore.value = false
                     load(force = true)
                 }
+        }
+    }
+
+    private fun hasActiveView(rules: ExploreRules = _rules.value): Boolean =
+        listsRepository.selectedListId.value != null || rules != DEFAULT_RULES
+
+    private fun canonicalChannelId(raw: String): String =
+        resolvedChannelAliases[raw.trim()] ?: raw.trim()
+
+    private fun wantsAllTimeHistory(rules: ExploreRules): Boolean =
+        rules.freshness == ExploreFreshness.ANY ||
+            rules.sort == ExploreSort.MOST_VIEWED ||
+            rules.sort == ExploreSort.OLDEST
+
+    private fun missingChannelFetches(rules: ExploreRules): Boolean {
+        if (rules.channelIds.isEmpty()) return false
+        val wantsAllTime = wantsAllTimeHistory(rules)
+        return rules.channelIds.any { raw ->
+            val id = canonicalChannelId(raw)
+            if (id !in candidatesByChannel) return@any true
+            if (!wantsAllTime) return@any false
+            val cursor = channelCursors[id] ?: return@any false
+            (rules.sort == ExploreSort.OLDEST && !cursor.oldestFetched && cursor.oldestToken != null) ||
+                (!cursor.popularFetched && cursor.popularToken != null)
         }
     }
 
@@ -276,32 +374,35 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
      * [gather] fetches what the network is needed for.
      */
     fun load(force: Boolean = false) {
-        if (loadJob?.isActive == true) return
-        // No list is open: the tab is user-created only. The built-in default
-        // rules no longer answer shelves on their own - the screen holds the
-        // tutorial card and the presets instead, and creating or opening a
-        // list is what turns content on.
-        if (listsRepository.selectedListId.value == null) {
+        val active = _rules.value
+        loadMoreJob?.cancel()
+        _isLoadingMore.value = false
+        pagingExhausted = false
+        if (force) {
+            extraPerShelf = 0
+        }
+        if (loadJob?.isActive == true) {
+            if (!force && activeLoadRules == active) return
+            loadJob?.cancel()
+        }
+        if (!hasActiveView(active)) {
             _shelves.value = emptyList()
+            _hasMore.value = false
             _hasLoaded.value = true
             _isLoading.value = false
             return
         }
-        val active = _rules.value
+        activeLoadRules = active
         publishChannels()
-        val missing = active.sources.filterNot { it in gathered }.toSet()
-        // Not "nothing to do": the rules have already changed, and the shelves
-        // are a pure function of them, so re-answering costs nothing and is
-        // the whole point of switching list.
-        if (!force && missing.isEmpty()) {
+        val missingSources = active.sources.filterNot { it in gathered }.toSet()
+        val needChannels = active.channelIds.isNotEmpty() && (force || missingChannelFetches(active))
+        if (!force && missingSources.isEmpty() && !needChannels) {
             rebuild()
             return
         }
-        if (!force && missing.none { it.needsNetwork }) {
-            // Read without the spinner: this is a preference read and a file
-            // read, and a progress indicator for one of those reads as a hang.
+        if (!force && !needChannels && missingSources.none { it.needsNetwork }) {
             loadJob = viewModelScope.launch {
-                readLocal(missing)
+                readLocal(missingSources)
                 rotateShuffle()
                 rebuild()
                 _hasLoaded.value = true
@@ -319,9 +420,6 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // A source that failed leaves the others standing: whatever was
-                // gathered before the failure is still drawn, which is why this
-                // catch is here and not around the whole thing.
                 _loadFailed.value = true
                 _hasLoaded.value = true
             } finally {
@@ -339,6 +437,10 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
      * user-created only, and there is no built-in list to fall back to.
      */
     fun selectList(listId: String?) {
+        loadMoreJob?.cancel()
+        _isLoadingMore.value = false
+        pagingExhausted = false
+        extraPerShelf = 0
         listsRepository.select(listId)
         _rules.value = listsRepository.find(listId)?.rules ?: DEFAULT_RULES
         load()
@@ -347,17 +449,36 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
     /**
      * Apply edited rules.
      *
-     * A source added here is gathered before the shelves are rebuilt, so a list
-     * that adds Liked does not need the tab to be re-entered first; every other
-     * change is a pure re-answer of what is already in memory.
+     * A source or external channel added here is gathered before the shelves are
+     * rebuilt, so picking unsubscribed channels or changing to All Time answers
+     * right away without leaving the tab.
      */
     fun updateRules(rules: ExploreRules) {
+        val old = _rules.value
+        if (rules.channelIds != old.channelIds || rules.sources != old.sources) {
+            extraPerShelf = 0
+        }
+        loadMoreJob?.cancel()
+        _isLoadingMore.value = false
+        pagingExhausted = false
+        if (rules.channelIds.isNotEmpty()) {
+            val metaToSave = rules.channelIds.mapNotNull { id ->
+                _channels.value.firstOrNull { it.channelId == id } ?: resolvedExternalChannels[id]
+            }
+            if (metaToSave.isNotEmpty()) listsRepository.rememberChannelMetadata(metaToSave)
+        }
         _rules.value = rules
-        if (rules.sources.any { it !in gathered }) load() else rebuild()
+        val needSources = rules.sources.any { it !in gathered }
+        val needChannels = missingChannelFetches(rules)
+        if (needSources || needChannels) load() else rebuild()
     }
 
     /** Back to the rules the tab opens with. */
     fun resetRules() {
+        loadMoreJob?.cancel()
+        _isLoadingMore.value = false
+        pagingExhausted = false
+        extraPerShelf = 0
         _rules.value = DEFAULT_RULES
         rebuild()
     }
@@ -455,15 +576,299 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
      */
     private suspend fun gather(rules: ExploreRules, force: Boolean) {
         for (source in rules.sources) {
-            // Stored before it is marked gathered. The other order marks a
-            // source read whose videos a later failure threw away, and a source
-            // marked read with nothing behind it never fetches again.
+            if (!force && source in gathered) continue
             candidatesBySource[source] = readSource(source, force)
             gathered += source
         }
+        gatherChannels(rules, force)
         refreshWatchedIds()
         _hasAnySource.value = hasAnythingToDrawFrom()
     }
+
+    private suspend fun gatherChannels(rules: ExploreRules, force: Boolean) {
+        if (rules.channelIds.isEmpty()) return
+        val wantsAllTime = wantsAllTimeHistory(rules)
+        val semaphore = Semaphore(4)
+        val outcomes = coroutineScope {
+            rules.channelIds.mapNotNull { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty()) return@mapNotNull null
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        var canonicalId = resolvedChannelAliases[trimmed] ?: trimmed
+                        var known = _channels.value.firstOrNull { it.channelId == canonicalId }
+                            ?: resolvedExternalChannels[canonicalId]
+                        if (!canonicalId.startsWith("UC")) {
+                            val found = runCatching {
+                                youtubeRepository.searchChannels(trimmed).firstOrNull()
+                            }.getOrNull()
+                            if (found != null) {
+                                canonicalId = found.channelId
+                                known = LocalSubscription(
+                                    channelId = found.channelId,
+                                    name = found.name.ifBlank { found.channelId },
+                                    avatarUrl = found.avatarUrl,
+                                    handle = found.handle
+                                )
+                            }
+                        } else if (known == null || known.name == canonicalId) {
+                            val profile = runCatching {
+                                youtubeRepository.getChannelProfile(canonicalId)
+                            }.getOrNull()
+                            if (profile != null) {
+                                known = LocalSubscription(
+                                    channelId = profile.channelId,
+                                    name = profile.name.ifBlank { profile.channelId },
+                                    avatarUrl = profile.avatarUrl ?: known?.avatarUrl,
+                                    handle = profile.handle ?: known?.handle
+                                )
+                            }
+                        }
+                        if (!canonicalId.startsWith("UC")) return@withPermit null
+
+                        val cached = if (force) null else candidatesByChannel[canonicalId]
+                        val prevCursor = if (force) null else channelCursors[canonicalId]
+                        val collected = ArrayList<VideoItem>()
+                        var cursor = prevCursor ?: ChannelCursor()
+                        var replace = cached == null
+
+                        if (cached == null) {
+                            val page1 = youtubeRepository.getChannelExploreVideosPage(
+                                channelId = canonicalId,
+                                channelName = known?.name,
+                                channelAvatarUrl = known?.avatarUrl,
+                                continuationToken = null
+                            )
+                            collected.addAll(page1.videos)
+                            cursor = ChannelCursor(
+                                latestNext = page1.nextToken,
+                                popularToken = page1.popularToken,
+                                oldestToken = page1.oldestToken
+                            )
+                        }
+
+                        if (wantsAllTime && !YouTubeRateLimit.isHeld()) {
+                            if (rules.sort == ExploreSort.OLDEST && !cursor.oldestFetched && cursor.oldestToken != null) {
+                                val oldestPage = youtubeRepository.getChannelExploreVideosPage(
+                                    channelId = canonicalId,
+                                    channelName = known?.name,
+                                    channelAvatarUrl = known?.avatarUrl,
+                                    continuationToken = cursor.oldestToken
+                                )
+                                collected.addAll(oldestPage.videos)
+                                cursor = cursor.copy(
+                                    oldestFetched = true,
+                                    oldestNext = oldestPage.nextToken
+                                )
+                            } else if (!cursor.popularFetched && cursor.popularToken != null) {
+                                val popularPage = youtubeRepository.getChannelExploreVideosPage(
+                                    channelId = canonicalId,
+                                    channelName = known?.name,
+                                    channelAvatarUrl = known?.avatarUrl,
+                                    continuationToken = cursor.popularToken
+                                )
+                                collected.addAll(popularPage.videos)
+                                cursor = cursor.copy(
+                                    popularFetched = true,
+                                    popularNext = popularPage.nextToken
+                                )
+                            } else if (cached == null && cursor.latestNext != null) {
+                                val page2 = youtubeRepository.getChannelExploreVideosPage(
+                                    channelId = canonicalId,
+                                    channelName = known?.name,
+                                    channelAvatarUrl = known?.avatarUrl,
+                                    continuationToken = cursor.latestNext
+                                )
+                                collected.addAll(page2.videos)
+                                cursor = cursor.copy(latestNext = page2.nextToken)
+                            }
+                        }
+
+                        ChannelFetchOutcome(
+                            rawKey = trimmed,
+                            canonicalId = canonicalId,
+                            profile = known,
+                            videos = collected,
+                            cursor = cursor,
+                            replaceExisting = replace
+                        )
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+        outcomes.forEach { out ->
+            resolvedChannelAliases[out.rawKey] = out.canonicalId
+            out.profile?.let {
+                resolvedExternalChannels[out.canonicalId] = it
+                listsRepository.rememberChannelMetadata(it)
+            }
+            val merged = if (out.replaceExisting) {
+                out.videos.distinctBy { it.videoId }
+            } else {
+                (candidatesByChannel[out.canonicalId].orEmpty() + out.videos).distinctBy { it.videoId }
+            }
+            candidatesByChannel[out.canonicalId] = merged
+            channelCursors[out.canonicalId] = out.cursor
+        }
+        val currentRules = _rules.value
+        if (currentRules.channelIds.any { it.trim() != canonicalChannelId(it) }) {
+            val normalized = currentRules.channelIds.map { canonicalChannelId(it) }.distinct()
+            if (normalized != currentRules.channelIds) {
+                _rules.value = currentRules.copy(channelIds = normalized)
+            }
+        }
+        if (outcomes.isNotEmpty()) publishChannels()
+    }
+
+    /** Load additional pages across selected channels or subscription feed. */
+    fun loadMore() {
+        if (_isLoadingMore.value || _isLoading.value || !_hasMore.value) return
+        val rules = _rules.value
+        val previousShown = _shelves.value.sumOf { it.videos.size }
+        val previousPoolSize = candidatesByChannel.values.sumOf { it.size } + candidatesBySource.values.sumOf { it.size }
+        _isLoadingMore.value = true
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
+            try {
+                extraPerShelf += 24
+                if (rules.channelIds.isNotEmpty()) {
+                    val semaphore = Semaphore(4)
+                    val updates = coroutineScope {
+                        rules.channelIds.map { raw -> canonicalChannelId(raw) }
+                            .distinct()
+                            .filter { it.startsWith("UC") }
+                            .mapNotNull { ucId ->
+                                val cursor = channelCursors[ucId] ?: return@mapNotNull null
+                                val tokenPick = pickNextChannelToken(cursor, rules.sort) ?: return@mapNotNull null
+                                async(Dispatchers.IO) {
+                                    semaphore.withPermit {
+                                        val known = _channels.value.firstOrNull { it.channelId == ucId }
+                                            ?: resolvedExternalChannels[ucId]
+                                        val page = youtubeRepository.getChannelExploreVideosPage(
+                                            channelId = ucId,
+                                            channelName = known?.name,
+                                            channelAvatarUrl = known?.avatarUrl,
+                                            continuationToken = tokenPick.second
+                                        )
+                                        val nextCursor = applyConsumedChannelToken(
+                                            cursor = cursor,
+                                            slot = tokenPick.first,
+                                            nextToken = page.nextToken
+                                        )
+                                        Triple(ucId, page.videos, nextCursor)
+                                    }
+                                }
+                            }.awaitAll()
+                    }
+                    updates.forEach { (ucId, moreVideos, nextCursor) ->
+                        candidatesByChannel[ucId] =
+                            (candidatesByChannel[ucId].orEmpty() + moreVideos).distinctBy { it.videoId }
+                        channelCursors[ucId] = nextCursor
+                    }
+                } else if (ExploreSource.SUBSCRIPTIONS in rules.sources) {
+                    val token = subscriptionsContinuation
+                    if (!token.isNullOrBlank()) {
+                        val nextPage = withContext(Dispatchers.IO) {
+                            youtubeRepository.getVideoFeedContinuation(token)
+                        }
+                        subscriptionsContinuation = nextPage.continuation?.takeUnless { it == token }
+                        if (nextPage.videos.isNotEmpty()) {
+                            candidatesBySource[ExploreSource.SUBSCRIPTIONS] =
+                                (candidatesBySource[ExploreSource.SUBSCRIPTIONS].orEmpty() + nextPage.videos)
+                                    .distinctBy { it.videoId }
+                        }
+                    }
+                }
+                rebuild()
+                val nextShown = _shelves.value.sumOf { it.videos.size }
+                val nextPoolSize = candidatesByChannel.values.sumOf { it.size } + candidatesBySource.values.sumOf { it.size }
+                if (nextShown <= previousShown && nextPoolSize <= previousPoolSize) {
+                    pagingExhausted = true
+                    _hasMore.value = false
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                rebuild()
+            } finally {
+                _isLoadingMore.value = false
+            }
+        }
+    }
+
+    private enum class ChannelTokenSlot { LATEST, POPULAR_FIRST, POPULAR_NEXT, OLDEST_FIRST, OLDEST_NEXT }
+
+    private fun pickNextChannelToken(
+        cursor: ChannelCursor,
+        sort: ExploreSort
+    ): Pair<ChannelTokenSlot, String>? {
+        val candidates: List<Pair<ChannelTokenSlot, String?>> = when (sort) {
+            ExploreSort.OLDEST -> listOf(
+                ChannelTokenSlot.OLDEST_FIRST to (if (!cursor.oldestFetched) cursor.oldestToken else null),
+                ChannelTokenSlot.OLDEST_NEXT to cursor.oldestNext,
+                ChannelTokenSlot.LATEST to cursor.latestNext,
+                ChannelTokenSlot.POPULAR_FIRST to (if (!cursor.popularFetched) cursor.popularToken else null),
+                ChannelTokenSlot.POPULAR_NEXT to cursor.popularNext
+            )
+            ExploreSort.MOST_VIEWED -> listOf(
+                ChannelTokenSlot.POPULAR_FIRST to (if (!cursor.popularFetched) cursor.popularToken else null),
+                ChannelTokenSlot.POPULAR_NEXT to cursor.popularNext,
+                ChannelTokenSlot.LATEST to cursor.latestNext,
+                ChannelTokenSlot.OLDEST_FIRST to (if (!cursor.oldestFetched) cursor.oldestToken else null),
+                ChannelTokenSlot.OLDEST_NEXT to cursor.oldestNext
+            )
+            else -> listOf(
+                ChannelTokenSlot.LATEST to cursor.latestNext,
+                ChannelTokenSlot.POPULAR_FIRST to (if (!cursor.popularFetched) cursor.popularToken else null),
+                ChannelTokenSlot.POPULAR_NEXT to cursor.popularNext,
+                ChannelTokenSlot.OLDEST_FIRST to (if (!cursor.oldestFetched) cursor.oldestToken else null),
+                ChannelTokenSlot.OLDEST_NEXT to cursor.oldestNext
+            )
+        }
+        for ((slot, token) in candidates) {
+            if (!token.isNullOrBlank()) return slot to token
+        }
+        return null
+    }
+
+    private fun applyConsumedChannelToken(
+        cursor: ChannelCursor,
+        slot: ChannelTokenSlot,
+        nextToken: String?
+    ): ChannelCursor = when (slot) {
+        ChannelTokenSlot.LATEST -> cursor.copy(latestNext = nextToken)
+        ChannelTokenSlot.POPULAR_FIRST -> cursor.copy(popularFetched = true, popularNext = nextToken)
+        ChannelTokenSlot.POPULAR_NEXT -> cursor.copy(popularNext = nextToken)
+        ChannelTokenSlot.OLDEST_FIRST -> cursor.copy(oldestFetched = true, oldestNext = nextToken)
+        ChannelTokenSlot.OLDEST_NEXT -> cursor.copy(oldestNext = nextToken)
+    }
+
+    private data class ChannelCursor(
+        val latestNext: String? = null,
+        val popularToken: String? = null,
+        val oldestToken: String? = null,
+        val popularNext: String? = null,
+        val oldestNext: String? = null,
+        val popularFetched: Boolean = false,
+        val oldestFetched: Boolean = false
+    ) {
+        fun hasAnyRemaining(): Boolean =
+            latestNext != null ||
+                (!popularFetched && popularToken != null) ||
+                popularNext != null ||
+                (!oldestFetched && oldestToken != null) ||
+                oldestNext != null
+    }
+
+    private data class ChannelFetchOutcome(
+        val rawKey: String,
+        val canonicalId: String,
+        val profile: LocalSubscription?,
+        val videos: List<VideoItem>,
+        val cursor: ChannelCursor,
+        val replaceExisting: Boolean
+    )
 
     /**
      * The local-only half of [gather], for a rule change that added nothing but
@@ -512,10 +917,15 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
      */
     private suspend fun subscriptions(force: Boolean): List<VideoItem> {
         val cached = withContext(Dispatchers.IO) { subscriptionFeedCache.read() }
-        if (!force && cached != null && cached.videos.isNotEmpty()) return cached.videos
+        if (!force && cached != null && cached.videos.isNotEmpty()) {
+            if (subscriptionsContinuation == null) subscriptionsContinuation = cached.continuation
+            return cached.videos
+        }
         if (!sessionManager.isLoggedIn()) return cached?.videos.orEmpty()
         return try {
-            youtubeRepository.getSubscriptionsFeedPage().videos.ifEmpty { cached?.videos.orEmpty() }
+            val page = youtubeRepository.getSubscriptionsFeedPage()
+            subscriptionsContinuation = page.continuation
+            page.videos.ifEmpty { cached?.videos.orEmpty() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -540,6 +950,8 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
 
     /** Whether any source could return anything, so an empty result reads right. */
     private fun hasAnythingToDrawFrom(): Boolean {
+        if (_rules.value.channelIds.isNotEmpty()) return true
+        if (candidatesByChannel.values.any { it.isNotEmpty() }) return true
         if (candidatesBySource.values.any { it.isNotEmpty() }) return true
         if (localSubscriptions.getAll().isNotEmpty()) return true
         if (localVideoPlaylists.playlists.value.isNotEmpty()) return true
@@ -557,27 +969,46 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
      * *recording*, and an Explore list reads history rather than writing to it.
      */
     private fun rebuild() {
-        // The same empty guard [load] keeps, here too: resetRules and an edited
-        // rule set can both answer shelves with no list open, and the default
-        // "Quick picks" view is the one thing this tab must not show by itself.
-        if (listsRepository.selectedListId.value == null) {
+        val rules = _rules.value
+        if (!hasActiveView(rules)) {
             _shelves.value = emptyList()
+            _hasMore.value = false
             return
         }
+        val effectiveRules = if (rules.channelIds.isEmpty()) {
+            rules
+        } else {
+            rules.copy(channelIds = rules.channelIds.map { canonicalChannelId(it) }.distinct())
+        }
+        val channelPool = effectiveRules.channelIds.flatMap { candidatesByChannel[it].orEmpty() }
+        val sourcePool = effectiveRules.sources.flatMap { candidatesBySource[it].orEmpty() }
         val visible = notInterested.filter(
-            // Only the sources the rules name, so turning one off takes its
-            // videos away rather than filtering them out of a merged list.
-            _rules.value.sources.flatMap { candidatesBySource[it].orEmpty() }
-                .distinctBy { it.videoId }
+            (channelPool + sourcePool).distinctBy { it.videoId }
         )
         publishChannels()
-        _shelves.value = ExploreEngine.build(
+        val nowMs = System.currentTimeMillis()
+        val built = ExploreEngine.build(
             videos = visible,
-            rules = _rules.value,
-            nowMs = System.currentTimeMillis(),
+            rules = effectiveRules,
+            nowMs = nowMs,
             watchedIds = _watchedIds.value,
-            random = Random(shuffleSeed)
+            random = Random(shuffleSeed),
+            extraPerShelf = extraPerShelf
         )
+        _shelves.value = built
+        val currentLimit = (effectiveRules.perShelfLimit + extraPerShelf).coerceAtMost(ExploreEngine.MAX_EXPANDED_ITEMS)
+        val underCeiling = currentLimit < ExploreEngine.MAX_EXPANDED_ITEMS
+        val anyShelfAtCap = built.any { it.videos.size >= currentLimit }
+        val matchingCount = visible.count { effectiveRules.accepts(it, nowMs, _watchedIds.value) }
+        val shownCount = built.sumOf { it.videos.size }
+        val canRevealMoreBuffered = underCeiling && anyShelfAtCap && matchingCount > shownCount
+        val hasChannelCursor = underCeiling && effectiveRules.channelIds.any { id ->
+            channelCursors[id]?.hasAnyRemaining() == true
+        }
+        val hasSubCursor = underCeiling && effectiveRules.channelIds.isEmpty() &&
+            ExploreSource.SUBSCRIPTIONS in effectiveRules.sources &&
+            subscriptionsContinuation != null
+        _hasMore.value = !pagingExhausted && (canRevealMoreBuffered || hasChannelCursor || hasSubCursor)
     }
 
     companion object {
@@ -592,7 +1023,7 @@ class ExploreViewModel(application: Application) : AndroidViewModel(application)
          */
         val DEFAULT_RULES = ExploreRules(
             sources = setOf(ExploreSource.SUBSCRIPTIONS),
-            grouping = ExploreGrouping.CHANNEL,
+            grouping = ExploreGrouping.NONE,
             sort = ExploreSort.NEWEST,
             length = ExploreLength.ANY
         )
