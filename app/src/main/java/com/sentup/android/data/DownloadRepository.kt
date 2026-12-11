@@ -1565,7 +1565,7 @@ class DownloadRepository private constructor(private val context: Context) {
         // call has returned by itself.
         return kotlinx.coroutines.withTimeoutOrNull(SIZE_PROBE_TIMEOUT_MS) {
             kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-                continuation.invokeOnCancellation { call.cancel() }
+                continuation.invokeOnCancellation { VpnResilientNetwork.cancelCallSafely(call) }
                 call.enqueue(object : okhttp3.Callback {
                     override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                         continuation.resumeWith(Result.success(null))
@@ -1723,7 +1723,7 @@ class DownloadRepository private constructor(private val context: Context) {
                 updateProgress(entry.request, entry.progress, DownloadStatus.PAUSED, entry.bytesDownloaded, entry.totalBytes)
                 if (activeId == id) {
                     activeJob?.cancel()
-                    activeDownloadCalls[id]?.cancel()
+                    VpnResilientNetwork.cancelCallSafely(activeDownloadCalls[id])
                 }
             }
         }
@@ -1765,7 +1765,7 @@ class DownloadRepository private constructor(private val context: Context) {
             if (!wasQueued && songId == activeId) {
                 // Cancel the HTTP call as well as the job: a blocking read on
                 // the socket will not notice job cancellation on its own.
-                activeDownloadCalls[songId]?.cancel()
+                VpnResilientNetwork.cancelCallSafely(activeDownloadCalls[songId])
                 activeJob?.cancel()
             }
 
@@ -1788,7 +1788,7 @@ class DownloadRepository private constructor(private val context: Context) {
             }
             cleared.forEach { removeProgress(it.id); checkpoints.remove(it.id) }
             activeId?.let { id ->
-                activeDownloadCalls[id]?.cancel()
+                VpnResilientNetwork.cancelCallSafely(activeDownloadCalls[id])
                 activeJob?.cancel()
                 removeProgress(id)
             }

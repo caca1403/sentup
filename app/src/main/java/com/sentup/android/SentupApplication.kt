@@ -23,7 +23,9 @@ class SentupApplication : Application(), ImageLoaderFactory {
         // Clear rate-limit / bot-check holds and stale sockets whenever the
         // device switches networks or toggles a VPN, even when no player is open.
         networkChangeWatcher = NetworkChangeWatcher(this) {
-            YouTubeRepository.forgetConnectionVerdicts(this)
+            VpnResilientNetwork.runOffMainThread {
+                YouTubeRepository.forgetConnectionVerdicts(this)
+            }
         }.also { it.start() }
         // Reconcile the persisted periodic job with the user's current opt-in.
         // The setting handler does the same immediately when the value changes.

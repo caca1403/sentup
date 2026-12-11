@@ -69,7 +69,7 @@ class LastFmRepository private constructor(private val context: Context) {
                     if (paused) {
                         generation++
                         operation?.cancel()
-                        client.dispatcher.cancelAll()
+                        VpnResilientNetwork.runOffMainThread { client.dispatcher.cancelAll() }
                         mutable.value = state.value.copy(busy = false)
                     }
                 }
@@ -91,7 +91,7 @@ class LastFmRepository private constructor(private val context: Context) {
         generation++
         retryAfter = 0
         operation?.cancel()
-        client.dispatcher.cancelAll()
+        VpnResilientNetwork.runOffMainThread { client.dispatcher.cancelAll() }
         prefs.edit().putBoolean("enabled", enabled).remove("token").remove("queue").apply()
         mutable.value = snapshot()
     }
@@ -114,7 +114,7 @@ class LastFmRepository private constructor(private val context: Context) {
         }
         generation++
         operation?.cancel()
-        client.dispatcher.cancelAll()
+        VpnResilientNetwork.runOffMainThread { client.dispatcher.cancelAll() }
         prefs.edit().remove("session").remove("token")
             .putString("key", apiKey).putString("secret", apiSecret).apply()
         mutable.value = snapshot()
@@ -248,7 +248,7 @@ class LastFmRepository private constructor(private val context: Context) {
             .apply { all.forEach { (k, v) -> addQueryParameter(k, v) } }.build())
         val call = client.newCall(builder.build())
         val body = suspendCancellableCoroutine<String> { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
+            continuation.invokeOnCancellation { VpnResilientNetwork.cancelCallSafely(call) }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) { if (continuation.isActive) continuation.resumeWithException(e) }
                 override fun onResponse(call: Call, response: Response) {

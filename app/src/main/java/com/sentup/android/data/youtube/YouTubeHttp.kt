@@ -179,8 +179,10 @@ internal class YouTubeHttp(
         fun evictConnections() {
             detectedVpnCountry = null
             detectedVpnEpoch = -1L
-            sharedConnectionPool.evictAll()
-            VpnResilientNetwork.evictAllConnections()
+            VpnResilientNetwork.runOffMainThread {
+                sharedConnectionPool.evictAll()
+                VpnResilientNetwork.evictAllConnections()
+            }
         }
 
         // A backstop on one NewPipe request, and generous on purpose: this

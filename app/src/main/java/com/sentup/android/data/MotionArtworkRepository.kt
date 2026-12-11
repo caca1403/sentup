@@ -158,7 +158,7 @@ internal class MotionArtworkRepository(context: Context) {
 
     private suspend fun get(request: Request, limit: Long): Reply = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
-        continuation.invokeOnCancellation { call.cancel() }
+        continuation.invokeOnCancellation { VpnResilientNetwork.cancelCallSafely(call) }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { continuation.resumeWithException(e) }
             override fun onResponse(call: Call, response: Response) {

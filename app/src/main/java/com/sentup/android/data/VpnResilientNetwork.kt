@@ -2,6 +2,7 @@ package com.sentup.android.data
 
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Looper
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -16,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
+import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -98,6 +100,24 @@ object VpnResilientNetwork {
     }
 
     /**
+     * Runs [block] off the Android main thread so socket closes (`ConnectionPool.evictAll`,
+     * `Call.cancel`) never trigger `NetworkOnMainThreadException` inside Conscrypt SSL close.
+     */
+    fun runOffMainThread(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            dnsExecutor.execute { runCatching(block) }
+        } else {
+            runCatching(block)
+        }
+    }
+
+    /** Safely cancels an OkHttp [Call] without closing its SSLSocket on the main thread. */
+    fun cancelCallSafely(call: Call?) {
+        if (call == null) return
+        runOffMainThread { call.cancel() }
+    }
+
+    /**
      * Evicts all pooled HTTP sockets, clears the resolved DNS cache, and bumps [currentEpoch]
      * so cached pre-VPN stream URLs or half-open tunnel connections are never reused.
      */
@@ -106,8 +126,10 @@ object VpnResilientNetwork {
         dnsCache.clear()
         forceDohHosts.clear()
         dohBackoffUntilMs = 0L
-        registeredPools.forEach { pool -> runCatching { pool.evictAll() } }
-        runCatching { dohSystemProxyClient.connectionPool.evictAll() }
+        runOffMainThread {
+            registeredPools.forEach { pool -> runCatching { pool.evictAll() } }
+            runCatching { dohSystemProxyClient.connectionPool.evictAll() }
+        }
     }
 
     /**
