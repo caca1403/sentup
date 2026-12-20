@@ -116,17 +116,20 @@ internal fun AppIconSettingsPage(
     val styleStore = remember { AppIconStyleStore(context) }
 
     val launcherIconId by themePrefs.appIcon.collectAsState()
+    val savedIconShapeId by themePrefs.appIconShape.collectAsState()
     val savedStyles by styleStore.styles.collectAsState()
     val activeStyleId by styleStore.activeStyleId.collectAsState()
 
     val launcherPreset = remember(launcherIconId) { AppIcon.fromId(launcherIconId) }
+    val savedShape = remember(savedIconShapeId) { IconShape.fromId(savedIconShapeId) }
 
     // What the preview is showing right now. Saved across configuration
     // changes, because a mix somebody spent a minute on should not be lost to
     // a rotation - that is the one piece of state here that cannot be rebuilt.
     var draft by rememberSaveable(stateSaver = IconStyleSaver) {
         mutableStateOf(
-            styleStore.activeStyle()?.toIconStyle() ?: launcherPreset.style()
+            styleStore.activeStyle()?.toIconStyle()?.copy(shape = savedShape)
+                ?: launcherPreset.style(savedShape)
         )
     }
     var selectedPresetId by rememberSaveable {
@@ -248,13 +251,22 @@ internal fun AppIconSettingsPage(
         // ------------------------------------------------------------- shape
         item {
             SettingsSection(title = stringResource(R.string.app_icon_shape_preview)) {
-                IconShapeSelector(
-                    selected = draft.shape,
-                    onSelect = { shape ->
-                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        draft = draft.copy(shape = shape)
-                    }
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconShapeSelector(
+                        selected = draft.shape,
+                        onSelect = { shape ->
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            draft = draft.copy(shape = shape)
+                            themePrefs.setAppIconShape(shape.id)
+                        }
+                    )
+                    Text(
+                        text = "Seçilen şekil uygulama içi logo ve önizlemelerde kalıcı uygulanır; ana ekran simge maskesini Android başlatıcısı belirler.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
             }
         }
 
@@ -914,7 +926,7 @@ private fun SaveStyleDialog(
 /** The container a style is drawn in. Three of the six are concave. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun IconShape.containerShape(): Shape = when (this) {
+internal fun IconShape.containerShape(): Shape = when (this) {
     IconShape.SQUIRCLE -> RoundedCornerShape(26.dp)
     IconShape.CIRCLE -> CircleShape
     IconShape.SQUARE -> RoundedCornerShape(14.dp)

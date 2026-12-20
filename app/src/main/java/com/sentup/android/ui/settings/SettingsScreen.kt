@@ -2588,31 +2588,28 @@ private fun ExpressiveAboutDialog(
                                     com.sentup.android.data.AppIconStyleStore(context)
                                 }
                                 val currentAppIconId by themePrefs.appIcon.collectAsState()
+                                val currentAppIconShapeId by themePrefs.appIconShape.collectAsState()
                                 val activeStyleId by styleStore.activeStyleId.collectAsState()
                                 val savedStyles by styleStore.styles.collectAsState()
                                 val currentAppIcon = remember(currentAppIconId) {
                                     AppIcon.fromId(currentAppIconId)
                                 }
+                                val currentIconShape = remember(currentAppIconShapeId) {
+                                    IconShape.fromId(currentAppIconShapeId)
+                                }
                                 val activeStyle = remember(activeStyleId, savedStyles) {
                                     savedStyles.firstOrNull { it.id == activeStyleId }
                                 }
-                                if (activeStyle != null) {
-                                    SentupAppIcon(
-                                        style = activeStyle.toIconStyle(),
-                                        shape = androidx.compose.foundation.shape
-                                            .RoundedCornerShape(20.dp),
-                                        animateColors = false,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    androidx.compose.foundation.Image(
-                                        painter = painterResource(
-                                            currentAppIcon.previewForegroundRes
-                                        ),
-                                        contentDescription = stringResource(R.string.app_name),
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                val effectiveStyle = remember(activeStyle, currentAppIcon, currentIconShape) {
+                                    activeStyle?.toIconStyle()?.copy(shape = currentIconShape)
+                                        ?: currentAppIcon.style(currentIconShape)
                                 }
+                                SentupAppIcon(
+                                    style = effectiveStyle,
+                                    shape = currentIconShape.containerShape(),
+                                    animateColors = false,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(

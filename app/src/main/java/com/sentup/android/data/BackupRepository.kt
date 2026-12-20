@@ -93,13 +93,14 @@ class BackupRepository(context: Context) {
          *    recording history for reasons its owner never asked for.
          */
         private val PREFERENCE_FILES = listOf(
-            "sentup_theme_prefs",   // every setting, palette and player style
+            "sentup_theme_prefs",   // every setting, palette, app icon, icon shape and player style
             "saved_playlists",          // playlists kept as references, both modes
             "hidden_playlists",         // playlists the user told Sentüp not to show
             PlaylistFolderStore.PREFS_NAME, // playlist folders in the Music Library
+            "sentup_custom_music_folders",  // custom nested music folders & audio profiles
             "sentup_track_loudness",      // measured per-track gain
             "sentup_icon_styles",         // icon looks the user mixed themselves
-            ExploreListsRepository.PREFS_NAME  // Explore lists, stored as rules
+            ExploreListsRepository.PREFS_NAME  // Explore & subscription folders, stored as rules
         )
 
         /**
@@ -413,6 +414,28 @@ class BackupRepository(context: Context) {
      * @throws UnsupportedBackupException when the file is a Sentüp backup this
      * build is too old to read. The exception carries a [BackupReadFailure].
      */
+    /** Serializes the full backup ZIP into memory for direct device-to-device sync. */
+    suspend fun exportBytes(): Pair<BackupManifest, ByteArray>? = withContext(Dispatchers.IO) {
+        try {
+            val snapshot = collect()
+            val out = java.io.ByteArrayOutputStream()
+            BackupTransfer.write(snapshot, out)
+            appContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_LAST_BACKUP_AT, snapshot.manifest.createdAt).apply()
+            snapshot.manifest to out.toByteArray()
+        } catch (e: Exception) {
+            KLog.e(TAG, "Backup byte export failed", e)
+            null
+        }
+    }
+
+    /** Reads a backup snapshot from raw ZIP bytes without applying it. */
+    suspend fun peekBytes(bytes: ByteArray): BackupSnapshot? = withContext(Dispatchers.IO) {
+        java.io.ByteArrayInputStream(bytes).use { input ->
+            BackupTransfer.read(input)
+        }
+    }
+
     suspend fun peek(source: Uri): BackupSnapshot? = withContext(Dispatchers.IO) {
         appContext.contentResolver.openInputStream(source)?.use { input ->
             BackupTransfer.read(input)
@@ -444,6 +467,13 @@ class BackupRepository(context: Context) {
             // persisted copy would otherwise outlive it.
             YouTubeRepository.invalidateSessionScopedCaches(appContext, commitNow = true)
             ExploreListsRepository.reloadFromPrefs(appContext)
+            // Apply the restored Android launcher icon alias so Device B matches Device A's logo.
+            runCatching {
+                val restoredIcon = com.sentup.android.ui.settings.AppIcon.fromId(
+                    ThemePreferences(appContext).getAppIconPreference()
+                )
+                com.sentup.android.ui.settings.AppIconManager.applyIcon(appContext, restoredIcon)
+            }
             RestoreResult(
                 success = true,
                 restoredProfiles = profileMap.size,

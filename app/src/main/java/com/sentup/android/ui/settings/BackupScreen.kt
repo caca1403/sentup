@@ -11,6 +11,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,11 +33,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Power
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
@@ -55,6 +60,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -63,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -73,8 +80,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -88,6 +98,7 @@ import com.sentup.android.data.BackupReadFailure
 import com.sentup.android.data.BackupRepository
 import com.sentup.android.data.BackupSnapshot
 import com.sentup.android.data.BackupTransfer
+import com.sentup.android.data.DeviceSyncManager
 import com.sentup.android.data.FolderStatus
 import com.sentup.android.data.ProfileKind
 import com.sentup.android.data.RestoreResult
@@ -157,6 +168,13 @@ fun BackupScreen(
     var preview by remember { mutableStateOf<BackupSnapshot?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     var restored by remember { mutableStateOf<RestoreResult?>(null) }
+    var showSendSyncDialog by remember { mutableStateOf(false) }
+    var showReceiveSyncDialog by remember { mutableStateOf(false) }
+    val syncHostState by DeviceSyncManager.hostState.collectAsState()
+
+    DisposableEffect(Unit) {
+        onDispose { DeviceSyncManager.stopHosting() }
+    }
 
     val busy = phase != BackupPhase.IDLE
     LaunchedEffect(busy) { onBusyChange(busy) }
@@ -460,6 +478,35 @@ fun BackupScreen(
                 }
             }
 
+            item(key = "device_sync") {
+                SettingsSection(title = "Cihazlar Arası Anında Eşitleme") {
+                    SettingsCard {
+                        SettingsRow(
+                            icon = Icons.Rounded.QrCode2,
+                            title = "Bu Cihazdan Gönder (QR & Kod)",
+                            subtitle = "Logo, simge şekli, abonelik & müzik klasörleri ve tüm ayarları ikinci cihaza aktar",
+                            onClick = {
+                                if (!busy) {
+                                    showSendSyncDialog = true
+                                    DeviceSyncManager.startHosting(repository)
+                                }
+                            },
+                            showChevron = true
+                        )
+                        SettingsDivider()
+                        SettingsRow(
+                            icon = Icons.Rounded.Devices,
+                            title = "İkinci Cihazdan Al",
+                            subtitle = "QR bağlantısını veya eşleştirme kodunu girerek birebir eşitle",
+                            onClick = {
+                                if (!busy) showReceiveSyncDialog = true
+                            },
+                            showChevron = true
+                        )
+                    }
+                }
+            }
+
             item(key = "actions") {
                 SettingsSection(title = stringResource(R.string.bk_this_install)) {
                     SettingsCard {
@@ -569,6 +616,49 @@ fun BackupScreen(
 
     failure?.let { message ->
         FailureDialog(message = message, onDismiss = { failure = null })
+    }
+
+    if (showSendSyncDialog) {
+        SendSyncDialog(
+            state = syncHostState,
+            onCopyCode = { code ->
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Sentüp Eşitleme Kodu", code))
+                scope.launch {
+                    snackbarHostState.showSnackbar("Eşleştirme kodu kopyalandı")
+                }
+            },
+            onRetry = { DeviceSyncManager.startHosting(repository) },
+            onDismiss = {
+                showSendSyncDialog = false
+                DeviceSyncManager.stopHosting()
+            }
+        )
+    }
+
+    if (showReceiveSyncDialog) {
+        ReceiveSyncDialog(
+            onDismiss = { showReceiveSyncDialog = false },
+            onSubmit = { rawInput ->
+                val parsed = DeviceSyncManager.parsePairingInput(rawInput)
+                if (parsed == null) {
+                    failure = "Geçersiz eşleştirme kodu. Örnek: 192.168.1.42:54321-849201 veya QR bağlantısı."
+                    return@ReceiveSyncDialog
+                }
+                showReceiveSyncDialog = false
+                phase = BackupPhase.READING
+                scope.launch {
+                    val result = DeviceSyncManager.fetchFromDevice(repository, parsed)
+                    phase = BackupPhase.IDLE
+                    result.onSuccess { snapshot ->
+                        preview = snapshot
+                    }.onFailure { err ->
+                        failure = err.message ?: context.getString(R.string.bk_read_failed)
+                    }
+                }
+            }
+        )
     }
 }
 
@@ -1245,4 +1335,177 @@ private fun retentionLabel(limit: Int): String {
         20 -> stringResource(R.string.bk_retention_keep_20)
         else -> stringResource(R.string.bk_retention_format, limit)
     }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SendSyncDialog(
+    state: DeviceSyncManager.HostState,
+    onCopyCode: (String) -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.QrCode2, contentDescription = null) },
+        title = { Text("Bu Cihazdan Eşitle") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                when (state) {
+                    DeviceSyncManager.HostState.Idle,
+                    DeviceSyncManager.HostState.Preparing -> {
+                        LoadingIndicator(modifier = Modifier.size(40.dp))
+                        Text(
+                            text = "Yedek paketi ve güvenli oturum hazırlanıyor...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    is DeviceSyncManager.HostState.Error -> {
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    is DeviceSyncManager.HostState.Hosting -> {
+                        val qr = remember(state.qrUri) { DeviceSyncManager.generateQrMatrix(state.qrUri) }
+                        if (qr != null) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color.White,
+                                modifier = Modifier.size(216.dp)
+                            ) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(14.dp)
+                                ) {
+                                    val cell = size.minDimension / qr.size.toFloat()
+                                    for (y in 0 until qr.size) {
+                                        for (x in 0 until qr.size) {
+                                            if (qr.modules[y * qr.size + x]) {
+                                                drawRect(
+                                                    color = Color.Black,
+                                                    topLeft = Offset(x * cell, y * cell),
+                                                    size = Size(cell + 0.5f, cell + 0.5f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Eşleştirme Kodu",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = state.pairingCode,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(onClick = { onCopyCode(state.pairingCode) }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Kopyala")
+                                }
+                            }
+                        }
+
+                        val kb = (state.payloadBytes / 1024).coerceAtLeast(1)
+                        Text(
+                            text = if (state.transferCount > 0) {
+                                "Aktarım tamamlandı (${state.transferCount} cihaz) • $kb KB · SHA-256 doğrulamalı"
+                            } else {
+                                "İkinci cihazda aynı Wi-Fi'den QR'ı okutun veya kodu yapıştırın • $kb KB · 5 dk geçerli"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.transferCount > 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (state is DeviceSyncManager.HostState.Error) {
+                Button(onClick = onRetry) { Text("Tekrar Dene") }
+            } else {
+                Button(onClick = onDismiss) { Text("Kapat") }
+            }
+        },
+        dismissButton = if (state is DeviceSyncManager.HostState.Error) {
+            { TextButton(onClick = onDismiss) { Text("İptal") } }
+        } else null
+    )
+}
+
+@Composable
+private fun ReceiveSyncDialog(
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    var codeInput by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+        title = { Text("İkinci Cihazdan Al") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Diğer cihazda görünen eşleştirme kodunu veya okuttuğunuz QR bağlantısını yapıştırın (aynı Wi-Fi / Hotspot).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = codeInput,
+                    onValueChange = { codeInput = it },
+                    placeholder = { Text("192.168.1.42:54321-849201") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(codeInput) },
+                enabled = codeInput.isNotBlank()
+            ) {
+                Text("Bağlan ve Al")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("İptal") }
+        }
+    )
 }

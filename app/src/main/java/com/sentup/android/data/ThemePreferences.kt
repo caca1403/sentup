@@ -92,6 +92,9 @@ class ThemePreferences(context: Context) {
     private val _appIcon = MutableStateFlow(getAppIconPreference())
     val appIcon: StateFlow<String> = _appIcon.asStateFlow()
 
+    private val _appIconShape = MutableStateFlow(getAppIconShapePreference())
+    val appIconShape: StateFlow<String> = _appIconShape.asStateFlow()
+
     private val _loadLocalSongs = MutableStateFlow(getLoadLocalSongsPreference())
     val loadLocalSongs: StateFlow<Boolean> = _loadLocalSongs.asStateFlow()
     
@@ -428,6 +431,7 @@ class ThemePreferences(context: Context) {
             KEY_AMOLED_THEME -> _amoledTheme.value = getAmoledThemePreference()
             KEY_COLOR_PALETTE -> _colorPalette.value = getColorPalettePreference()
             KEY_APP_ICON -> _appIcon.value = getAppIconPreference()
+            KEY_APP_ICON_SHAPE -> _appIconShape.value = getAppIconShapePreference()
             KEY_PALETTE_STYLE -> _paletteStyle.value = getPaletteStylePreference()
             KEY_LOAD_LOCAL_SONGS -> _loadLocalSongs.value = getLoadLocalSongsPreference()
             KEY_AMBIENT_BACKGROUND -> _ambientBackground.value = getAmbientBackgroundPreference()
@@ -600,6 +604,8 @@ class ThemePreferences(context: Context) {
         private const val KEY_COLOR_PALETTE = "color_palette"
         const val KEY_APP_ICON = "app_icon"
         const val DEFAULT_APP_ICON = "default"
+        const val KEY_APP_ICON_SHAPE = "app_icon_shape"
+        const val DEFAULT_APP_ICON_SHAPE = "squircle"
         private const val KEY_PALETTE_STYLE = "palette_style"
         /**
          * Default palette id: Sentüp's own emerald, from the launcher mark.
@@ -1330,6 +1336,15 @@ class ThemePreferences(context: Context) {
     fun setAppIcon(iconId: String) {
         prefs.edit().putString(KEY_APP_ICON, iconId).apply()
         _appIcon.value = iconId
+    }
+
+    fun getAppIconShapePreference(): String {
+        return prefs.getString(KEY_APP_ICON_SHAPE, DEFAULT_APP_ICON_SHAPE) ?: DEFAULT_APP_ICON_SHAPE
+    }
+
+    fun setAppIconShape(shapeId: String) {
+        prefs.edit().putString(KEY_APP_ICON_SHAPE, shapeId).apply()
+        _appIconShape.value = shapeId
     }
 
     /**
