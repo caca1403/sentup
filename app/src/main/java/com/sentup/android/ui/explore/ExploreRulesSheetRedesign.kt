@@ -152,6 +152,52 @@ fun ModernExploreRulesSheet(
         count
     }
 
+    val selectedChannelIdSet = remember(rules.channelIds) {
+        rules.channelIds.toHashSet()
+    }
+    val subscribedChannelIdSet = remember(channels) {
+        channels.mapTo(HashSet(channels.size)) { it.channelId }
+    }
+    val liveExternalIdSet = remember(liveChannelResults, subscribedChannelIdSet) {
+        liveChannelResults.asSequence()
+            .map { it.channelId }
+            .filterNot { it in subscribedChannelIdSet }
+            .toHashSet()
+    }
+    val mergedChannels = remember(
+        channels,
+        liveChannelResults,
+        selectedChannelIdSet,
+        rules.channelIds,
+        channelQuery,
+        onlySelectedChannels
+    ) {
+        val byId = LinkedHashMap<String, LocalSubscription>(channels.size + liveChannelResults.size + rules.channelIds.size)
+        channels.forEach { byId[it.channelId] = it }
+        liveChannelResults.forEach { live -> byId.putIfAbsent(live.channelId, live) }
+        rules.channelIds.forEach { selectedId ->
+            if (selectedId !in byId) {
+                byId[selectedId] = LocalSubscription(channelId = selectedId, name = selectedId)
+            }
+        }
+        val q = channelQuery.trim()
+        val filtered = ArrayList<LocalSubscription>(byId.size)
+        for (ch in byId.values) {
+            if (onlySelectedChannels && ch.channelId !in selectedChannelIdSet) continue
+            if (q.isNotEmpty() &&
+                !ch.name.contains(q, ignoreCase = true) &&
+                !ch.channelId.contains(q, ignoreCase = true)
+            ) continue
+            filtered.add(ch)
+        }
+        filtered.sortWith(
+            compareByDescending<LocalSubscription> { it.channelId in selectedChannelIdSet }
+                .thenBy { it.name.lowercase() }
+        )
+        filtered
+    }
+    val externalChannelLabel = stringResource(R.string.explore_channel_external)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -530,7 +576,7 @@ fun ModernExploreRulesSheet(
                 }
 
                 if (studioTab == 0 || studioTab == 2) {
-                    item(key = "sec_channels") {
+                    item(key = "sec_channels_header") {
                         RuleSectionCard(
                             title = "Kanal Seçimi (${if (rules.channelIds.isEmpty()) "Tüm Kanallar" else "${rules.channelIds.size} Kanal Seçili"})",
                             subtitle = "Listede görünecek kanalları işaretle veya YouTube'dan kanal ara"
@@ -587,123 +633,45 @@ fun ModernExploreRulesSheet(
                                         )
                                     }
                                 }
-
-                                val mergedChannels = remember(channels, liveChannelResults, rules.channelIds, channelQuery, onlySelectedChannels) {
-                                    val byId = LinkedHashMap<String, LocalSubscription>()
-                                    channels.forEach { byId[it.channelId] = it }
-                                    liveChannelResults.forEach { live -> byId.putIfAbsent(live.channelId, live) }
-                                    // Ensure selected channels missing from cache still stay visible for unselecting
-                                    rules.channelIds.forEach { selectedId ->
-                                        if (selectedId !in byId) {
-                                            byId[selectedId] = LocalSubscription(channelId = selectedId, name = selectedId)
-                                        }
-                                    }
-                                    val q = channelQuery.trim()
-                                    byId.values
-                                        .filter { ch ->
-                                            val matchesQ = q.isEmpty() ||
-                                                ch.name.contains(q, ignoreCase = true) ||
-                                                ch.channelId.contains(q, ignoreCase = true)
-                                            val matchesFilter = !onlySelectedChannels || ch.channelId in rules.channelIds
-                                            matchesQ && matchesFilter
-                                        }
-                                        .sortedWith(
-                                            compareByDescending<LocalSubscription> { it.channelId in rules.channelIds }
-                                                .thenBy { it.name.lowercase() }
-                                        )
-                                }
-
-                                if (mergedChannels.isEmpty()) {
-                                    Text(
-                                        text = if (channelQuery.isNotBlank()) "Eşleşen kanal bulunamadı — başka isimle arayın." else "Henüz abone olunan veya önbellekte kanal yok. Yukarıdan YouTube kanalı arayıp seçebilirsin.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(vertical = 8.dp)
-                                    )
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        mergedChannels.forEach { ch ->
-                                            val selected = ch.channelId in rules.channelIds
-                                            Surface(
-                                                onClick = {
-                                                    val next = if (selected) {
-                                                        rules.channelIds - ch.channelId
-                                                    } else {
-                                                        rules.channelIds + ch.channelId
-                                                    }
-                                                    onRulesChange(rules.copy(channelIds = next))
-                                                },
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = if (selected) {
-                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                                                } else {
-                                                    MaterialTheme.colorScheme.surfaceContainerHighest
-                                                },
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(34.dp)
-                                                            .clip(CircleShape)
-                                                            .background(MaterialTheme.colorScheme.surfaceContainerLow),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        if (!ch.avatarUrl.isNullOrBlank()) {
-                                                            AsyncImage(
-                                                                model = googleImageAtSize(ch.avatarUrl, 96),
-                                                                contentDescription = null,
-                                                                contentScale = ContentScale.Crop,
-                                                                modifier = Modifier.fillMaxSize()
-                                                            )
-                                                        } else {
-                                                            Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                        }
-                                                    }
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        val isLiveExternal = liveChannelResults.any { it.channelId == ch.channelId } &&
-                                                            channels.none { it.channelId == ch.channelId }
-                                                        Text(
-                                                            text = ch.name,
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        val externalLabel = stringResource(R.string.explore_channel_external)
-                                                        val subLabel = listOfNotNull(
-                                                            ch.handle?.takeIf { it.isNotBlank() },
-                                                            if (isLiveExternal) externalLabel else null
-                                                        ).joinToString(" • ")
-                                                        if (subLabel.isNotBlank()) {
-                                                            Text(
-                                                                text = subLabel,
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = if (isLiveExternal) {
-                                                                    MaterialTheme.colorScheme.primary
-                                                                } else {
-                                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                                },
-                                                                maxLines = 1
-                                                            )
-                                                        }
-                                                    }
-                                                    androidx.compose.material3.Checkbox(
-                                                        checked = selected,
-                                                        onCheckedChange = null
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
                             }
+                        }
+                    }
+
+                    if (mergedChannels.isEmpty()) {
+                        item(key = "sec_channels_empty") {
+                            Text(
+                                text = if (channelQuery.isNotBlank()) {
+                                    "Eşleşen kanal bulunamadı — başka isimle arayın."
+                                } else {
+                                    "Henüz abone olunan veya önbellekte kanal yok. Yukarıdan YouTube kanalı arayıp seçebilirsin."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                            )
+                        }
+                    } else {
+                        items(
+                            items = mergedChannels,
+                            key = { "ch_${it.channelId}" },
+                            contentType = { "channel_row" }
+                        ) { ch ->
+                            val selected = ch.channelId in selectedChannelIdSet
+                            val isLiveExternal = ch.channelId in liveExternalIdSet
+                            ChannelPickerRow(
+                                channel = ch,
+                                selected = selected,
+                                isLiveExternal = isLiveExternal,
+                                externalLabel = externalChannelLabel,
+                                onToggle = {
+                                    val next = if (selected) {
+                                        rules.channelIds - ch.channelId
+                                    } else {
+                                        rules.channelIds + ch.channelId
+                                    }
+                                    onRulesChange(rules.copy(channelIds = next))
+                                }
+                            )
                         }
                     }
                 }
@@ -1099,4 +1067,86 @@ private fun freshnessTitleTr(freshness: ExploreFreshness): String = when (freshn
     ExploreFreshness.WEEK -> "Bu Hafta"
     ExploreFreshness.MONTH -> "Bu Ay"
     ExploreFreshness.QUARTER -> "Son 3 Ay"
+}
+
+@Composable
+private fun ChannelPickerRow(
+    channel: LocalSubscription,
+    selected: Boolean,
+    isLiveExternal: Boolean,
+    externalLabel: String,
+    onToggle: () -> Unit,
+) {
+    val avatarModel = remember(channel.avatarUrl) {
+        channel.avatarUrl?.takeIf { it.isNotBlank() }?.let { googleImageAtSize(it, 96) }
+    }
+    val subLabel = remember(channel.handle, isLiveExternal, externalLabel) {
+        listOfNotNull(
+            channel.handle?.takeIf { it.isNotBlank() },
+            if (isLiveExternal) externalLabel else null
+        ).joinToString(" • ")
+    }
+    Surface(
+        onClick = onToggle,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                contentAlignment = Alignment.Center
+            ) {
+                if (avatarModel != null) {
+                    AsyncImage(
+                        model = avatarModel,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subLabel.isNotBlank()) {
+                    Text(
+                        text = subLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isLiveExternal) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            androidx.compose.material3.Checkbox(
+                checked = selected,
+                onCheckedChange = null
+            )
+        }
+    }
 }
